@@ -1,0 +1,175 @@
+# Architecture
+
+Flow is a desktop productivity / focus-timer app built with **Electron**, **React + Vite + TypeScript**, and a small **Express + Sequelize** backend. The React UI runs in an Electron window (or a normal browser in dev), talks to the backend over HTTP, and talks to Electron's main process over IPC for the timer, mini widget, and window controls.
+
+All paths below are relative to the project root (`D:\Flow`).
+
+---
+
+## 1. Electron Main Process
+
+The "brain" of the desktop app. It runs in Node.js, owns the countdown timer, creates windows, and saves local timer state.
+
+| Component / Feature | What it does (plain English) | File path |
+|---|---|---|
+| Main process entry | Creates the frameless main window (loads `http://localhost:3000` in dev or `dist/index.html` in production), registers the `Ctrl/Cmd+K` global show/hide shortcut, and starts auto-save. | `electron/main.js` |
+| Authoritative timer engine | Owns the single source of truth for the timer (`IDLE` / `RUNNING` / `PAUSED`), counts down every second, tracks total focus time and per-day focus minutes, and emits `timer-update` / `timer-complete` events to the windows. | `electron/main.js` |
+| Mini widget window | Creates a small transparent, always-on-top, frameless widget window in the top-right corner and loads the plain-HTML widget UI into it. | `electron/main.js` + `electron/widget.html` |
+| Widget positioning & resizing | Handles `widget-resize` IPC so the widget can grow downward when its menu opens and stay anchored to the right edge. | `electron/main.js` |
+| Widget hide/show logic | Handles `toggle-widget`, `HIDE_WIDGET` (optionally hide temporarily for N minutes), and forwards widget button commands (`START_FOCUS`, `START_BREAK`, `STOP_TIMER`, `SET_CATEGORY`). | `electron/main.js` |
+| IPC command handlers | Listens for `timer-command` (`START`, `STOP`, `PAUSE`, `RESUME`, `SET_CATEGORY`, `SYNC_CATEGORIES`), `widget-command`, `widget-resize`, `window-control` (minimize / maximize / close). | `electron/main.js` |
+| Local timer persistence | Saves the timer snapshot as JSON (`user-data.json` in Electron's `app.getPath('userData')`) on changes, every 30s while running, and on quit; restores it on startup and resumes a running timer. | `electron/main.js` |
+| App metadata / scripts | Declares Electron as the entry (`main: electron/main.js`), npm scripts, and dependencies. | `package.json` |
+
+---
+
+## 2. Preload / IPC Bridge
+
+The secure bridge between the sandboxed renderer pages and the main process.
+
+| Component / Feature | What it does (plain English) | File path |
+|---|---|---|
+| Preload bridge | Exposes `window.electron` with `send`, `receive`, and `removeListener`. Only whitelisted channels are allowed. Used by the React app, the widget HTML, and window controls. | `electron/preload.js` |
+
+**Whitelisted channels**
+
+- Renderer → Main (`send`): `timer-command`, `widget-command`, `toggle-widget`, `widget-resize`, `window-control`
+- Main → Renderer (`receive`): `timer-update`, `timer-complete`, `widget-update` (listed but not currently emitted by main)
+
+---
+
+## 3. Renderer (UI)
+
+Everything the user sees. Built with React 18, TypeScript, Tailwind CSS, and `lucide-react` icons. There is no router or state library: `App.tsx` holds the current page in state, and `AuthContext` holds the logged-in user.
+
+### App shell & shared code
+
+| Component / Feature | What it does (plain English) | File path |
+|---|---|---|
+| HTML shell | Vite entry page; loads Inter / Bebas Neue fonts, sets title "Flow", mounts `index.tsx`. (Contains an unused import map.) | `index.html` |
+| React entry point | Mounts `<App />` inside `<AuthProvider>`. | `index.tsx` |
+| Root app / router | Auth gate (shows `LoginPage` when logged out). Holds current page, current date, day/week view mode, data loading state, and dev-mode toggle. Fetches categories, planned/actual time blocks, and focus history from the API, polls every 30s, and does optimistic add/update/delete with rollback. Keeps `FocusTimer` mounted (hidden with CSS) so the timer survives page switches. Guest mode keeps data in memory only. | `App.tsx` |
+| Data fetching client | Single wrapper around `fetch` for all backend calls: `/api` prefix, cookies included, 15s timeout, JSON parsing, global 401 → `UNAUTHORIZED` error, ngrok header. Exports auth, categories, time-block, history, reset, and seed functions. | `services/api.ts` |
+| Auth context | React context that checks the session on mount (`/api/auth/me`), exposes `login`, `loginAsGuest`, `logout`, `user`, and `isLoading`. Guest users get a fake local user with `isGuest: true`. | `context/AuthContext.tsx` |
+| Shared types | TypeScript interfaces for `Category`, `TimeBlock`, `CategoryStat`, `Metric`, and the `TimerState` enum. | `types.ts` |
+| Constants | Master/default categories, category color class maps, and legacy mock block arrays. | `constants.ts` |
+| Analytics helpers | Pure functions for duration formatting, category breakdown percentages, peak productive hour, total productive minutes, and planned-vs-actual schedule metrics (uses a per-minute bitmask; ignores breaks). | `utils/analytics.ts` |
+| Sound manager | Singleton that preloads and plays notification WAVs (`keyboard_click.wav` on start, `chime.wav` on completion, `bubble.wav` on break finish) and stores the mute flag in `localStorage` (`flowstate_muted`). | `utils/SoundManager.ts` |
+
+### Components
+
+| Component / Feature | What it does (plain English) | File path |
+|---|---|---|
+| Sidebar | Fixed left navigation bar with Home, Plan, Trends, Focus, optional Test (dev mode only), plus Account and Settings buttons. | `components/Sidebar.tsx` |
+| Login / Register page | Username + password login and account creation form, plus a "Guest Mode" button and custom window controls. | `components/LoginPage.tsx` |
+| Window controls | Custom minimize / maximize / close buttons that send `window-control` over IPC (used because the Electron window is frameless). | `components/WindowControls.tsx` |
+| Focus timer | Pomodoro-style timer UI with Focus 25/50 and Break 5/10 modes, category picker (add / rename / delete categories), mute toggle, fullscreen toggle, widget toggle, dev "test complete" button, and sound playback. Sends commands to Electron and renders `timer-update` / `timer-complete` events; saves completed sessions as time blocks via the API. | `components/FocusTimer.tsx` |
+| Vertical day timeline | The main day schedule (00:00–24:00 vertical grid). In `plan` mode it lets you drag to create blocks, move/resize blocks, right-click for edit/delete, and pick work vs break; in `review` mode it shows planned blocks as outlines and actual blocks as filled blocks, with a live current-time line. | `components/VerticalTimeline.tsx` |
+| Weekly view | Seven-column week grid (Monday–Sunday) with hour rows, colored blocks per category, a current-time line, and auto-scroll to 8 AM. | `components/WeeklyView.tsx` |
+| Date controller | Previous / next / Today buttons, date picker, and Day / Week toggle. | `components/DateController.tsx` |
+| Metrics bar | Two cards: "Commitment Ratio" progress bar (actual vs planned time) and "Adherence Rate" ring (schedule fidelity, missed blocks, unplanned work). | `components/MetricsBar.tsx` |
+| Category breakdown | Right-hand "Day Breakdown" panel showing time and percentage per category with progress bars. | `components/CategoryBreakdown.tsx` |
+| Trends heatmap | GitHub-style 365-day calendar heatmap of productive minutes built from focus history. | `components/Heatmap.tsx` |
+| Trends summary cards | Productivity totals, peak productive hour, and schedule adherence cards (rendered inside `App.tsx`). | `App.tsx` |
+| Developer backend console | Dev-mode-only page with "Generate Data" (seed sample blocks/categories) and "Reset Database" buttons, each behind a confirmation modal. | `components/BackendTest.tsx` |
+| Settings page | Settings card with the Developer Mode toggle (persisted in `localStorage` as `flowstate_dev_mode`, disabled for guests) and a disabled "Privacy Mode" placeholder. | `components/SettingsPage.tsx` |
+| Account page | Change password form, delete-account flow with confirmation, and sign-out button; guests see an "Exit Guest Mode" panel instead. | `components/AccountPage.tsx` |
+| Connection warning | Toast shown when the backend cannot be reached. | `components/ConnectionWarning.tsx` |
+| Legacy horizontal timeline | Older demo timeline component; no longer imported by `App.tsx` (kept for reference). | `components/Timeline.tsx` |
+| Mini widget UI | Standalone HTML/CSS/JS page loaded in the Electron widget window. Shows the current timer ring, time, focus metrics, a category list, and a dropdown menu that sends start/stop/timer commands over IPC. | `electron/widget.html` |
+
+### Static assets, styling & build config
+
+| Component / Feature | What it does (plain English) | File path |
+|---|---|---|
+| Notification sounds | WAV files played by `SoundManager` (`bubble.wav`, `chime.wav`, `keyboard_click.wav`; an unused `keyboard_click.mp3` also exists). Served from `/sounds/...` and copied to `dist/sounds` on build. | `public/sounds/` |
+| App icon | Window icon used by Electron. | `public/icon.png` |
+| Favicon | Browser favicon referenced by `index.html`. | `favicon.svg` |
+| Bundled fonts | Bebas Neue Pro `.otf` files (the UI currently loads Inter/Bebas Neue from Google Fonts instead). | `public/font/` |
+| Global styles / Tailwind entry | Tailwind directives, dark base styles, scrollbar styling, and Electron drag-region helpers (`.app-drag-region`, `.drag-none`). | `index.css` |
+| Tailwind theme | Custom colors (`background`, `card`, `border`, `accent.focus/meeting/break/other`) and font families (`Inter`, `Bebas Neue`). | `tailwind.config.js` |
+| PostCSS config | Tailwind + autoprefixer setup. | `postcss.config.js` |
+| Vite config | React plugin, `base: './'` for Electron file loading, dev server on port 3000 with `/api` proxied to `http://127.0.0.1:3006`. | `vite.config.ts` |
+| TypeScript config | Strict TS config, `noEmit`, `react-jsx`, includes project and `server`. | `tsconfig.json` |
+| Project description | App name/description metadata. | `metadata.json` |
+
+---
+
+## 4. Data & Storage
+
+| Component / Feature | What it does (plain English) | File path |
+|---|---|---|
+| Backend API server | Express server on port 3006. Defines Sequelize models (`User`, `Category`, `TimeBlock`), bcrypt password hashing, JWT auth stored in an httpOnly `token` cookie, and all `/api/*` routes. Tries MySQL when `DB_DIALECT=mysql`, falls back to SQLite automatically, then syncs models. Seeds default categories for new users. | `server/index.ts` |
+| SQLite database | Local database file used by Sequelize (`storage: 'database.sqlite'`, resolved relative to the server's working directory, normally the project root). Holds users, categories, and time blocks. | `database.sqlite` |
+| MySQL schema reference | SQL DDL for the MySQL database `flowstate` (`Users`, `Categories`, `TimeBlocks` tables). Sequelize `sync` creates tables automatically; keep this in sync as documentation/reference. | `schema.sql` |
+| Environment config | Backend DB settings (`DB_DIALECT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `DB_HOST`, `DB_PORT`) loaded by `dotenv/config`. When MySQL is unreachable the server uses SQLite. | `.env` |
+| Electron timer snapshot | JSON file written by the main process containing timer status, duration, remaining time, total/daily focus stats, and active/cached categories so the timer survives restarts. Stored at `app.getPath('userData')/user-data.json`. | `electron/main.js` (runtime file outside repo) |
+| Browser localStorage | UI preferences: `flowstate_muted` (sound mute flag) and `flowstate_dev_mode` (developer mode flag). Auth session itself is an httpOnly cookie set by the server, not localStorage. | `utils/SoundManager.ts`, `App.tsx` |
+| .gitignore | Ignores `node_modules`, `dist`, logs, and editor files. Note: `.env` and `database.sqlite` are not currently ignored. | `.gitignore` |
+| README | Minimal AI Studio run instructions (`npm install`, `npm run dev`). | `README.md` |
+
+**API routes (all under `/api`)**
+
+- `GET /health`
+- `POST /auth/login`, `POST /auth/register`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/change-password`, `DELETE /auth/account`
+- `GET/POST /categories`, `PUT/DELETE /categories/:id`
+- `GET/POST /blocks`, `PUT/DELETE /blocks/:id`, `GET /history`
+- `POST /reset`, `POST /seed` (dev/test tools)
+
+All data routes are authenticated and scoped to the logged-in `userId`.
+
+---
+
+## 5. How Data Flows
+
+```text
+                         ┌────────────────────────────────────────────┐
+                         │            Electron Main Process            │
+                         │               electron/main.js              │
+                         │                                            │
+                         │  Timer engine (single source of truth)      │
+                         │  Window + widget window management          │
+                         │  JSON persistence -> userData/user-data.json│
+                         └───────▲──────────────────────┬─────────────┘
+                                 │ IPC                  │ IPC
+                    timer-command│                      │ timer-update
+                    widget-command│                     │ timer-complete
+                    window-control│                     │
+                         ┌───────┴──────────────────────▼─────────────┐
+                         │               Preload bridge                │
+                         │        electron/preload.js (window.electron)│
+                         └───────▲──────────────────────┬─────────────┘
+                                 │                      │
+              ┌──────────────────┴───────┐   ┌──────────▼───────────────┐
+              │   Main React UI (Renderer)│   │  Mini Widget (Renderer)  │
+              │   index.html -> index.tsx │   │  electron/widget.html    │
+              │   App.tsx + components/*  │   │  plain HTML/CSS/JS       │
+              │   context/AuthContext.tsx │   └──────────────────────────┘
+              │   utils/SoundManager.ts   │
+              └──────────────┬────────────┘
+                             │ fetch /api/*  (Vite proxy in dev,
+                             │ direct /api in prod)
+                             ▼
+              ┌──────────────────────────────────────────┐
+              │        Express API server (port 3006)     │
+              │            server/index.ts                │
+              │   auth (JWT cookie) + categories +        │
+              │   time blocks + history + seed/reset      │
+              └──────────────────────┬───────────────────┘
+                                     │ Sequelize
+                         ┌───────────┴────────────┐
+                         ▼                        ▼
+              ┌───────────────────┐      ┌──────────────────┐
+              │ MySQL "flowstate" │ or   │ SQLite fallback  │
+              │ (if configured &  │ ───▶ │ database.sqlite  │
+              │  reachable)       │      │ (project root)   │
+              └───────────────────┘      └──────────────────┘
+```
+
+### Typical flows
+
+1. **Start a focus session:** `FocusTimer` plays the click sound and sends `timer-command` → preload → `electron/main.js` starts counting. Each tick is broadcast as `timer-update` back to the React window and the widget. On completion, `timer-complete` makes `FocusTimer` play the chime and `POST /api/blocks` saves the session; `App.tsx` refreshes its data.
+2. **Plan a day:** In `App.tsx`, Plan page edits go to `VerticalTimeline`, which calls `handleAddBlock` / `handleUpdateBlock` / `handleDeleteBlock`; `App.tsx` updates state optimistically and calls `services/api.ts` → Express → Sequelize → database, rolling back on error.
+3. **Login:** `LoginPage` → `AuthContext` → `services/api.ts` → `/api/auth/login`. The server sets an httpOnly JWT cookie; later requests include it automatically.
+4. **Guest mode:** `AuthContext.loginAsGuest()` sets a local fake user. No network calls are made; blocks and history live only in React state until the page reloads.
+5. **Widget interaction:** The widget receives `timer-update` via preload, renders the ring/time/metrics, and sends `widget-command` / `widget-resize` back to the main process.
