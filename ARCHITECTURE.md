@@ -20,6 +20,7 @@ The "brain" of the desktop app. It runs in Node.js, owns the countdown timer, cr
 | IPC command handlers | Listens for `timer-command` (`START`, `STOP`, `PAUSE`, `RESUME`, `SET_CATEGORY`, `SYNC_CATEGORIES`), `widget-command`, `widget-resize`, `window-control` (minimize / maximize / close). | `electron/main.js` |
 | Local timer persistence | Saves the timer snapshot as JSON (`user-data.json` in Electron's `app.getPath('userData')`) on changes, every 30s while running, and on quit; restores it on startup and resumes a running timer. | `electron/main.js` |
 | App metadata / scripts | Declares Electron as the entry (`main: electron/main.js`), npm scripts, and dependencies. | `package.json` |
+| Hidden dev launcher | VBScript wrapper used by the Start Menu shortcut (`Flow.lnk`). Runs `npm run dev` via `wscript.exe` with no visible console window and appends all output to `logs\dev.log`. | `scripts/launch-flow-dev.vbs` |
 
 ---
 
@@ -104,6 +105,7 @@ Everything the user sees. Built with React 18, TypeScript, Tailwind CSS, and `lu
 | MySQL schema reference | SQL DDL for the MySQL database `flowstate` (`Users`, `Categories`, `TimeBlocks` tables). Sequelize `sync` creates tables automatically; keep this in sync as documentation/reference. | `schema.sql` |
 | Environment config | Backend DB settings (`DB_DIALECT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `DB_HOST`, `DB_PORT`) loaded by `dotenv/config`. When MySQL is unreachable the server uses SQLite. | `.env` |
 | Electron timer snapshot | JSON file written by the main process containing timer status, duration, remaining time, total/daily focus stats, and active/cached categories so the timer survives restarts. Stored at `app.getPath('userData')/user-data.json`. | `electron/main.js` (runtime file outside repo) |
+| Dev launcher log | Appended console output (server, Vite, Electron) from launches via the hidden dev launcher. Created automatically on first launch; `logs/` is gitignored. | `logs/dev.log` (runtime file) |
 | Browser localStorage | UI preferences: `flowstate_muted` (sound mute flag) and `flowstate_dev_mode` (developer mode flag). Auth session itself is an httpOnly cookie set by the server, not localStorage. | `utils/SoundManager.ts`, `App.tsx` |
 | .gitignore | Ignores `node_modules`, `dist`, logs, and editor files. Note: `.env` and `database.sqlite` are not currently ignored. | `.gitignore` |
 | README | Minimal AI Studio run instructions (`npm install`, `npm run dev`). | `README.md` |
