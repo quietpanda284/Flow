@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS TimeBlocks (
     endTime VARCHAR(10) NOT NULL,   -- Format: HH:MM
     durationMinutes INTEGER NOT NULL,
     type VARCHAR(50) NOT NULL,      -- Stores the CategoryType string
-    categoryId VARCHAR(36),         -- Changed from CHAR to VARCHAR to avoid padding on 'custom'   
+    categoryId VARCHAR(36) NULL,    -- NULL = uncategorized (shown as "Default" in Focus Timer)   
     clientId VARCHAR(36) NULL,      -- Optional Client attached to the session
     projectId VARCHAR(36) NULL,     -- Optional Project attached to the session
     description TEXT,

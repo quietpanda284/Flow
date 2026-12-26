@@ -30,6 +30,7 @@ export const calculateCategoryStats = (
   // 2. Aggregate minutes from blocks
   blocks.forEach(block => {
     totalMinutes += block.durationMinutes;
+    if (!block.categoryId) return;
     const stat = statsMap.get(block.categoryId);
     if (stat) {
       stat.minutes += block.durationMinutes;

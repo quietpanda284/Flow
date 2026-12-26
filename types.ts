@@ -30,7 +30,7 @@ export interface TimeBlock {
   endTime: string; // HH:MM
   durationMinutes: number;
   type: CategoryType; // Kept for easy access, but ideally derived from categoryId
-  categoryId: string; // The Foreign Key
+  categoryId: string | null; // The Foreign Key (null = uncategorized / Default)
   clientId?: string | null; // Optional client attached to the session
   projectId?: string | null; // Optional project attached to the session
   description?: string;

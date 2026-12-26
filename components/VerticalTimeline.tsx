@@ -340,7 +340,7 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
         if (block) {
             setEditingBlockId(block.id);
             setBlockTitle(block.title);
-            setSelectedCategoryId(block.categoryId);
+            setSelectedCategoryId(block.categoryId ?? '');
             
             // Determine mode
             const cat = categories.find(c => c.id === block.categoryId);

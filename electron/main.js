@@ -396,9 +396,17 @@ ipcMain.on('timer-command', (event, cmd) => {
         case 'RESUME':
             resumeTimer();
             break;
-        case 'SET_CATEGORY':
-            // Update active category
+        case 'SET_CATEGORY': {
+            // Update active category (null/empty = Default / uncategorized)
             const catId = cmd.payload;
+            if (!catId) {
+                if (timerState.activeCategory) {
+                    timerState.activeCategory = null;
+                    broadcastTimerUpdate(true);
+                    saveUserData();
+                }
+                break;
+            }
             const cat = timerState.availableCategories.find(c => c.id === catId);
             if (cat) {
                 timerState.activeCategory = cat;
@@ -406,7 +414,8 @@ ipcMain.on('timer-command', (event, cmd) => {
                 saveUserData();
             }
             break;
-        case 'SYNC_CATEGORIES':
+        }
+        case 'SYNC_CATEGORIES': {
             // React app sends list of categories to cache for widget
             const newCats = cmd.payload.categories || [];
             const newActive = cmd.payload.activeCategory;
@@ -414,17 +423,22 @@ ipcMain.on('timer-command', (event, cmd) => {
             let hasChanged = false;
 
             // Update Categories List
-            if (JSON.stringify(newCats) !== JSON.stringify(timerState.availableCategories)) {
+            const catsChanged = JSON.stringify(newCats) !== JSON.stringify(timerState.availableCategories);
+            if (catsChanged) {
                 timerState.availableCategories = newCats;
                 hasChanged = true;
-                
-                // AUTO-UPDATE ACTIVE CATEGORY if details changed (e.g. rename)
-                if (timerState.activeCategory) {
-                    const found = newCats.find(c => c.id === timerState.activeCategory.id);
-                    if (found && JSON.stringify(found) !== JSON.stringify(timerState.activeCategory)) {
-                        timerState.activeCategory = found;
-                        // hasChanged is already true
-                    }
+            }
+
+            // Always reconcile the active category with the current list:
+            // clear it when deleted, refresh its details when renamed.
+            if (timerState.activeCategory) {
+                const found = newCats.find(c => c.id === timerState.activeCategory.id);
+                if (!found) {
+                    timerState.activeCategory = null;
+                    hasChanged = true;
+                } else if (JSON.stringify(found) !== JSON.stringify(timerState.activeCategory)) {
+                    timerState.activeCategory = found;
+                    hasChanged = true;
                 }
             }
             
@@ -436,8 +450,10 @@ ipcMain.on('timer-command', (event, cmd) => {
 
             if (hasChanged) {
                 broadcastTimerUpdate(true); // Force update to sync widget
+                saveUserData();
             }
             break;
+        }
         case 'SET_CLIENT': {
             const clientId = cmd.payload;
             if (!clientId) {
@@ -556,11 +572,19 @@ ipcMain.on('widget-command', (event, command) => {
         else if (command.type === 'START_BREAK') startTimer(command.payload, command.payload === 10 ? 'BREAK_10' : 'BREAK_5');
         else if (command.type === 'STOP_TIMER') stopTimer();
         else if (command.type === 'SET_CATEGORY') {
-             const cat = timerState.availableCategories.find(c => c.id === command.payload);
-             if (cat) {
-                 timerState.activeCategory = cat;
-                 broadcastTimerUpdate(true);
-                 saveUserData();
+             if (!command.payload) {
+                 if (timerState.activeCategory) {
+                     timerState.activeCategory = null;
+                     broadcastTimerUpdate(true);
+                     saveUserData();
+                 }
+             } else {
+                 const cat = timerState.availableCategories.find(c => c.id === command.payload);
+                 if (cat) {
+                     timerState.activeCategory = cat;
+                     broadcastTimerUpdate(true);
+                     saveUserData();
+                 }
              }
         }
     }

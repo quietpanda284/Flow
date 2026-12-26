@@ -113,16 +113,24 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   // We removed 'activeCategory' from the payload and the dependency array.
   // React now only syncs the LIST of categories. The ACTIVE state is owned by Electron.
   useEffect(() => {
-    if ((window as any).electron) {
-        (window as any).electron.send('timer-command', {
-            type: 'SYNC_CATEGORIES',
-            payload: {
-                categories: categories.map(c => ({ id: c.id, name: c.name, type: c.type })),
-                // activeCategory: activeCategory  <-- REMOVED THIS LINE TO STOP LOOP
-            }
-        });
+    if (!isDataLoaded || !(window as any).electron) return;
+    (window as any).electron.send('timer-command', {
+        type: 'SYNC_CATEGORIES',
+        payload: {
+            categories: categories.map(c => ({ id: c.id, name: c.name, type: c.type })),
+            // activeCategory: activeCategory  <-- REMOVED THIS LINE TO STOP LOOP
+        }
+    });
+  }, [categories, isDataLoaded]);
+
+  // Drop a stale active category if it was deleted or no longer exists.
+  useEffect(() => {
+    if (!isDataLoaded || !activeCategory) return;
+    if (!categories.some(c => c.id === activeCategory.id)) {
+        setActiveCategory(null);
+        sendCommand('SET_CATEGORY', null);
     }
-  }, [categories]); // <-- REMOVED activeCategory from dependencies
+  }, [categories, isDataLoaded, activeCategory]);
 
   // Sync clients/projects to Electron once initial data is loaded, so startup
   // never clears the restored selection with an empty pre-fetch list.
@@ -215,7 +223,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     
     // Determine props
     const isModeFocus = completedMode.startsWith('FOCUS');
-    let categoryId = 'custom';
+    let categoryId: string | null = null;
     let type: CategoryType = isModeFocus ? 'focus' : 'break';
     let title = isModeFocus ? 'Focus Session' : 'Break';
 
@@ -343,12 +351,12 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       else if (timerState === TimerState.PAUSED) sendCommand('RESUME');
   };
 
-  const handleSelectCategory = (cat: Category) => {
+  const handleSelectCategory = (cat: Category | null) => {
       // Optimistic update
       setActiveCategory(cat);
       setIsDropdownOpen(false);
-      // Send Truth to Electron
-      sendCommand('SET_CATEGORY', cat.id);
+      // Send Truth to Electron (null = Default / uncategorized)
+      sendCommand('SET_CATEGORY', cat?.id ?? null);
   };
 
   const handleSelectClient = (clientId: string) => {
@@ -512,18 +520,25 @@ const handleEditCategory = async () => {
                             disabled={isTimerActive}
                             className={`w-full bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] rounded-lg p-3 flex justify-between items-center text-white transition-colors group disabled:opacity-70 ${isTimerActive ? 'cursor-not-allowed opacity-50' : ''}`}
                         >
-                             {activeCategory ? (
-                                 <>
-                                    <span className="font-medium truncate">{activeCategory.name}</span>
-                                    <ChevronDown size={16} className={`text-gray-400 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
-                                 </>
-                             ) : (
-                                 <div className="flex items-center gap-2"><span className="font-medium text-gray-400">Select Category</span></div>
-                             )}
+                             <>
+                                <span className={`font-medium truncate ${activeCategory ? '' : 'text-gray-400'}`}>
+                                    {activeCategory ? activeCategory.name : 'Default'}
+                                </span>
+                                <ChevronDown size={16} className={`text-gray-400 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
+                             </>
                         </button>
                         {isDropdownOpen && !isTimerActive && (
                             <div className="absolute top-full left-0 right-0 mt-2 bg-[#1a1d24] border border-[#3f434e] rounded-xl shadow-xl overflow-hidden z-50">
                                 <div className="max-h-48 overflow-y-auto custom-scrollbar">
+                                    <div className="border-b border-[#2a2d36] last:border-0">
+                                        <button
+                                            onClick={() => handleSelectCategory(null)}
+                                            className="w-full flex items-center justify-between p-3 text-sm text-gray-200 hover:bg-[#2a2d36] transition-colors text-left"
+                                        >
+                                            <span className="truncate">Default</span>
+                                            {!activeCategory && <Check size={14} className="text-accent-focus shrink-0" />}
+                                        </button>
+                                    </div>
                                     {categories.map(cat => (
                                         <div key={cat.id} className="group border-b border-[#2a2d36] last:border-0">
                                             {editingCategoryId === cat.id ? (
@@ -576,9 +591,6 @@ const handleEditCategory = async () => {
                                             )}
                                         </div>
                                     ))}
-                                    {categories.length === 0 && (
-                                        <div className="p-3 text-center text-xs text-gray-500">No categories found.</div>
-                                    )}
                                 </div>
                             </div>
                         )}
