@@ -7,16 +7,22 @@ import { FocusTimer } from './components/FocusTimer';
 import { VerticalTimeline } from './components/VerticalTimeline';
 import { WeeklyView } from './components/WeeklyView';
 import { DateController } from './components/DateController';
-import { Heatmap } from './components/Heatmap';
+import { TrendsView } from './components/TrendsView';
+import { ProjectsPage } from './components/ProjectsPage';
+import { ClientsPage } from './components/ClientsPage';
 import { BackendTest } from './components/BackendTest';
 import { SettingsPage } from './components/SettingsPage';
 import { AccountPage } from './components/AccountPage';
 import { ConnectionWarning } from './components/ConnectionWarning';
 import { LoginPage } from './components/LoginPage';
 import { WindowControls } from './components/WindowControls';
-import { TimeBlock, Category } from './types';
-import { getCategories, getActualBlocks, getPlannedBlocks, addTimeBlock, updateTimeBlock, deleteTimeBlock, getFocusHistory } from './services/api';
-import { getPeakProductiveHour, getTotalProductiveMinutes, formatDuration, calculateScheduleMetrics } from './utils/analytics';
+import { TimeBlock, Category, Client, Project } from './types';
+import {
+    getCategories, getActualBlocks, getPlannedBlocks, addTimeBlock, updateTimeBlock, deleteTimeBlock,
+    getClients, getProjects, addClient, updateClient, deleteClient,
+    addProject, updateProject, deleteProject
+} from './services/api';
+import { calculateScheduleMetrics } from './utils/analytics';
 import { MASTER_CATEGORIES } from './constants';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
@@ -43,7 +49,8 @@ export default function App() {
   const [actualBlocks, setActualBlocks] = useState<TimeBlock[]>([]);
   const [plannedBlocks, setPlannedBlocks] = useState<TimeBlock[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [history, setHistory] = useState<{ date: string, totalMinutes: number }[]>([]);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [isDataLoading, setIsDataLoading] = useState(true);
   
   const [connectionError, setConnectionError] = useState(false);
@@ -65,6 +72,9 @@ export default function App() {
   useEffect(() => {
     if (!user) {
       setCurrentPage('Home');
+      // Avoid leaking one account's clients/projects into Guest Mode or another account.
+      setClients([]);
+      setProjects([]);
     }
   }, [user]);
 
@@ -99,19 +109,21 @@ export default function App() {
     }
 
     try {
-        const [cats, actual, planned, hist] = await Promise.all([
+        const [cats, clientList, projectList, actual, planned] = await Promise.all([
             getCategories(),
+            getClients(),
+            getProjects(),
             getActualBlocks(startStr, endStr),
-            getPlannedBlocks(startStr, endStr),
-            getFocusHistory()
+            getPlannedBlocks(startStr, endStr)
         ]);
 
         if (fetchId !== lastFetchIdRef.current) return;
 
         setCategories(cats);
+        setClients(clientList);
+        setProjects(projectList);
         setActualBlocks(actual);
         setPlannedBlocks(planned);
-        setHistory(hist);
         setShowWarning(false);
     } catch (error) {
         if (fetchId !== lastFetchIdRef.current) return;
@@ -140,9 +152,89 @@ export default function App() {
   }, [user, currentDateStr, viewMode]);
 
   const { missedMinutes, unplannedMinutes, adherenceRate, totalPlannedMinutes, totalActualMinutes } = useMemo(() => calculateScheduleMetrics(plannedBlocks, actualBlocks), [plannedBlocks, actualBlocks]);
-  
-  const currentProductiveMinutes = getTotalProductiveMinutes(actualBlocks);
-  const peakProductiveHour = getPeakProductiveHour(actualBlocks);
+
+  // --- CLIENT / PROJECT CRUD (API for accounts, in-memory for guests) ---
+
+  const handleAddClient = async (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error('Name required');
+    if (user?.isGuest) {
+      const existing = clients.find(c => c.name.trim().toLowerCase() === trimmed.toLowerCase());
+      if (existing) {
+        if (!existing.isDeleted) throw new Error('Client already exists');
+        setClients(prev => prev.map(c => c.id === existing.id ? { ...c, name: trimmed, isDeleted: false } : c));
+        return;
+      }
+      setClients(prev => [...prev, { id: `guest-client-${Date.now()}`, name: trimmed, isDeleted: false }]);
+      return;
+    }
+    await addClient(trimmed);
+    await fetchData(true);
+  };
+
+  const handleUpdateClient = async (id: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error('Name required');
+    if (user?.isGuest) {
+      const collision = clients.find(c => c.id !== id && c.name.trim().toLowerCase() === trimmed.toLowerCase());
+      if (collision) throw new Error('Client name already exists');
+      setClients(prev => prev.map(c => c.id === id ? { ...c, name: trimmed } : c));
+      return;
+    }
+    await updateClient(id, trimmed);
+    await fetchData(true);
+  };
+
+  const handleDeleteClient = async (id: string) => {
+    if (user?.isGuest) {
+      setClients(prev => prev.map(c => c.id === id ? { ...c, isDeleted: true } : c));
+      setProjects(prev => prev.map(p => (p.clientId === id && !p.isDeleted) ? { ...p, clientId: null } : p));
+      return;
+    }
+    await deleteClient(id);
+    await fetchData(true);
+  };
+
+  const handleAddProject = async (name: string, clientId: string | null) => {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error('Name required');
+    if (user?.isGuest) {
+      if (clientId && !clients.some(c => c.id === clientId && !c.isDeleted)) throw new Error('Client not found');
+      const existing = projects.find(p => p.name.trim().toLowerCase() === trimmed.toLowerCase());
+      if (existing) {
+        if (!existing.isDeleted) throw new Error('Project already exists');
+        setProjects(prev => prev.map(p => p.id === existing.id ? { ...p, name: trimmed, clientId: clientId || null, isDeleted: false } : p));
+        return;
+      }
+      setProjects(prev => [...prev, { id: `guest-project-${Date.now()}`, name: trimmed, clientId: clientId || null, isDeleted: false }]);
+      return;
+    }
+    await addProject(trimmed, clientId);
+    await fetchData(true);
+  };
+
+  const handleUpdateProject = async (id: string, name: string, clientId: string | null) => {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error('Name required');
+    if (user?.isGuest) {
+      if (clientId && !clients.some(c => c.id === clientId && !c.isDeleted)) throw new Error('Client not found');
+      const collision = projects.find(p => p.id !== id && p.name.trim().toLowerCase() === trimmed.toLowerCase());
+      if (collision) throw new Error('Project name already exists');
+      setProjects(prev => prev.map(p => p.id === id ? { ...p, name: trimmed, clientId: clientId || null } : p));
+      return;
+    }
+    await updateProject(id, trimmed, clientId);
+    await fetchData(true);
+  };
+
+  const handleDeleteProject = async (id: string) => {
+    if (user?.isGuest) {
+      setProjects(prev => prev.map(p => p.id === id ? { ...p, isDeleted: true } : p));
+      return;
+    }
+    await deleteProject(id);
+    await fetchData(true);
+  };
 
   const handleAddBlock = async (newBlock: TimeBlock) => {
     const blockWithDate = { ...newBlock, date: currentDateStr };
@@ -198,18 +290,6 @@ export default function App() {
   const handleTimerComplete = (newBlock?: TimeBlock) => {
       if (user?.isGuest && newBlock) {
           setActualBlocks(prev => [...prev, newBlock]);
-          setHistory(prev => {
-              const dateStr = newBlock.date!;
-              const minutes = newBlock.durationMinutes;
-              const existingIndex = prev.findIndex(h => h.date === dateStr);
-              if (existingIndex >= 0) {
-                  const updated = [...prev];
-                  updated[existingIndex] = { ...updated[existingIndex], totalMinutes: updated[existingIndex].totalMinutes + minutes };
-                  return updated;
-              } else {
-                  return [...prev, { date: dateStr, totalMinutes: minutes }];
-              }
-          });
       } else {
          fetchData(true); 
       }
@@ -245,6 +325,8 @@ export default function App() {
                     {currentPage === 'Home' ? 'Mission Control' : 
                      currentPage === 'Trends' ? 'Productivity Trends' : 
                      currentPage === 'Plan' ? 'Daily Planning' : 
+                     currentPage === 'Projects' ? 'Projects' :
+                     currentPage === 'Clients' ? 'Clients' :
                      currentPage === 'Test' ? 'System Tools' : 
                      currentPage === 'Settings' ? 'Preferences' : 
                      currentPage === 'Account' ? 'Account' :
@@ -295,12 +377,16 @@ export default function App() {
                                 blocks={actualBlocks} 
                                 currentDate={currentDate} 
                                 categories={categories} 
+                                clients={clients}
+                                projects={projects}
                             />
                         ) : (
                             <VerticalTimeline 
                                 plannedBlocks={plannedBlocks} 
                                 actualBlocks={actualBlocks}
                                 categories={categories}
+                                clients={clients}
+                                projects={projects}
                                 onAddBlock={() => {}}
                                 isInteractive={false}
                                 viewMode="review"
@@ -328,6 +414,8 @@ export default function App() {
                             blocks={plannedBlocks} 
                             currentDate={currentDate} 
                             categories={categories} 
+                            clients={clients}
+                            projects={projects}
                         />
                          <p className="text-xs text-center text-gray-500 mt-2">Switch to Day view to edit blocks</p>
                     </div>
@@ -336,6 +424,8 @@ export default function App() {
                         plannedBlocks={plannedBlocks} 
                         actualBlocks={[]} 
                         categories={categories}
+                        clients={clients}
+                        projects={projects}
                         onAddBlock={handleAddBlock} 
                         onDeleteBlock={handleDeleteBlock}
                         onUpdateBlock={handleUpdateBlock}
@@ -349,26 +439,34 @@ export default function App() {
         )}
 
         {currentPage === 'Trends' && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                <Heatmap history={history} />
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="bg-card border border-border p-6 rounded-xl">
-                        <h3 className="text-gray-400 text-sm mb-2">Productivity</h3>
-                        <p className="text-2xl font-bold text-white">{formatDuration(currentProductiveMinutes)}</p>
-                        <p className="text-xs text-accent-focus mt-1">Total Work Recorded</p>
-                    </div>
-                    <div className="bg-card border border-border p-6 rounded-xl">
-                        <h3 className="text-gray-400 text-sm mb-2">Peak Productive Hour</h3>
-                        <p className="text-2xl font-bold text-white">{peakProductiveHour}</p>
-                        <p className="text-xs text-gray-500 mt-1">Most active time</p>
-                    </div>
-                    <div className="bg-card border border-border p-6 rounded-xl">
-                        <h3 className="text-gray-400 text-sm mb-2">Schedule Adherence</h3>
-                        <p className="text-2xl font-bold text-white">{adherenceRate}%</p>
-                        <p className="text-xs text-accent-focus mt-1">Plan Execution Score</p>
-                    </div>
-                </div>
-            </div>
+            <TrendsView
+                clients={clients}
+                projects={projects}
+                currentActualBlocks={actualBlocks}
+                plannedBlocks={plannedBlocks}
+                guestBlocks={actualBlocks}
+                isGuest={!!user.isGuest}
+            />
+        )}
+
+        {currentPage === 'Projects' && (
+            <ProjectsPage
+                projects={projects}
+                clients={clients}
+                onAdd={handleAddProject}
+                onUpdate={handleUpdateProject}
+                onDelete={handleDeleteProject}
+            />
+        )}
+
+        {currentPage === 'Clients' && (
+            <ClientsPage
+                clients={clients}
+                projects={projects}
+                onAdd={handleAddClient}
+                onUpdate={handleUpdateClient}
+                onDelete={handleDeleteClient}
+            />
         )}
 
         <div className={`transition-opacity duration-300 ${currentPage === 'Focus' ? 'block opacity-100' : 'hidden opacity-0 h-0 overflow-hidden'}`}>
@@ -378,6 +476,9 @@ export default function App() {
                         onTimerComplete={handleTimerComplete} 
                         isDevMode={isDevMode} 
                         categories={categories} 
+                        clients={clients}
+                        projects={projects}
+                        isDataLoaded={!isDataLoading}
                         onCategoryChange={() => fetchData(true)}
                     />
                 </div>

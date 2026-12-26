@@ -1,13 +1,15 @@
 
 import React, { useRef, useEffect, useState } from 'react';
 import { CATEGORY_COLORS } from '../constants';
-import { TimeBlock, CategoryType, Category } from '../types';
+import { TimeBlock, CategoryType, Category, Client, Project } from '../types';
 import { X, Brain, Coffee, Briefcase, Trash2, Edit2, Plus, ChevronDown, Check, Folder, GripHorizontal, Clock, AlertCircle } from 'lucide-react';
 
 interface VerticalTimelineProps {
   plannedBlocks: TimeBlock[];
   actualBlocks: TimeBlock[];
   categories?: Category[]; // List of available categories for selection
+  clients?: Client[];
+  projects?: Project[];
   onAddBlock: (block: TimeBlock) => void;
   onDeleteBlock?: (blockId: string) => void;
   onUpdateBlock?: (block: TimeBlock) => void;
@@ -56,6 +58,8 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
   plannedBlocks, 
   actualBlocks, 
   categories = [], // Default to empty if not provided
+  clients = [],
+  projects = [],
   onAddBlock,
   onDeleteBlock,
   onUpdateBlock,
@@ -531,6 +535,13 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
   // Filter only NON-break categories for the dropdown in "Category" mode
   const workCategories = categories.filter(c => c.type !== 'break');
 
+  const clientNames = new Map(clients.map(c => [c.id, c.name]));
+  const projectNames = new Map(projects.map(p => [p.id, p.name]));
+  const getTagLabel = (block: TimeBlock) => [
+    block.projectId ? (projectNames.get(block.projectId) ?? 'Unknown project') : null,
+    block.clientId ? (clientNames.get(block.clientId) ?? 'Unknown client') : null
+  ].filter(Boolean).join(' • ');
+
   return (
     <div className="bg-card border border-border rounded-xl flex flex-col h-full relative overflow-hidden">
       <div className="flex justify-between items-center px-5 py-2 border-b border-border bg-card z-20 shadow-sm shrink-0 h-14">
@@ -615,6 +626,7 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
                 return (
                     <div
                         key={`plan-${block.id}`}
+                        title={`${block.title}${getTagLabel(block) ? ` — ${getTagLabel(block)}` : ''} (${block.startTime} - ${block.endTime})`}
                         onMouseDown={(e) => handleBlockMouseDown(e, block)}
                         onContextMenu={(e) => handleBlockContextMenu(e, block.id)}
                         className={`time-block absolute left-20 right-4 rounded-lg flex flex-col justify-center px-3 z-10 transition-colors select-none group
@@ -662,6 +674,7 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
             {viewMode === 'review' && actualBlocks.map((block) => (
                 <div
                     key={`actual-${block.id}`}
+                    title={`${block.title}${getTagLabel(block) ? ` — ${getTagLabel(block)}` : ''} (${block.startTime} - ${block.endTime})`}
                     className={`time-block absolute left-24 right-8 rounded-md shadow-lg flex flex-col justify-center px-3 z-20 border-l-4 transition-all hover:scale-[1.01] cursor-pointer group ${CATEGORY_COLORS[block.type]} bg-opacity-20 border-opacity-100 backdrop-blur-sm select-none`}
                     style={{
                         top: `${getPosition(block.startTime)}px`,
@@ -676,7 +689,7 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
                     </div>
                     {getHeight(block.durationMinutes) > 40 && (
                          <span className="text-[10px] text-gray-300 truncate opacity-80">
-                            {block.app}
+                            {[block.app, getTagLabel(block)].filter(Boolean).join(' • ')}
                         </span>
                     )}
                 </div>

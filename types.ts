@@ -8,6 +8,19 @@ export interface Category {
   color?: string; // Optional override
 }
 
+export interface Client {
+  id: string;
+  name: string;
+  isDeleted?: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  clientId: string | null;
+  isDeleted?: boolean;
+}
+
 export interface TimeBlock {
   id: string;
   title: string;
@@ -18,6 +31,8 @@ export interface TimeBlock {
   durationMinutes: number;
   type: CategoryType; // Kept for easy access, but ideally derived from categoryId
   categoryId: string; // The Foreign Key
+  clientId?: string | null; // Optional client attached to the session
+  projectId?: string | null; // Optional project attached to the session
   description?: string;
   isPlanned?: boolean; // New field for DB differentiation
 }

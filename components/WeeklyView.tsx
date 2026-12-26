@@ -1,15 +1,17 @@
 
 import React, { useRef, useEffect, useState } from 'react';
-import { TimeBlock } from '../types';
+import { Client, Project, TimeBlock } from '../types';
 import { CATEGORY_COLORS } from '../constants';
 
 interface WeeklyViewProps {
     blocks: TimeBlock[];
     currentDate: Date;
     categories: any[];
+    clients?: Client[];
+    projects?: Project[];
 }
 
-export const WeeklyView: React.FC<WeeklyViewProps> = ({ blocks, currentDate }) => {
+export const WeeklyView: React.FC<WeeklyViewProps> = ({ blocks, currentDate, clients = [], projects = [] }) => {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const [now, setNow] = useState(new Date());
 
@@ -80,6 +82,13 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({ blocks, currentDate }) =
     };
 
     const showCurrentTimeLine = weekDays.some(d => isToday(d));
+
+    const clientNames = new Map(clients.map(c => [c.id, c.name]));
+    const projectNames = new Map(projects.map(p => [p.id, p.name]));
+    const getTagLabel = (block: TimeBlock) => [
+        block.projectId ? (projectNames.get(block.projectId) ?? 'Unknown project') : null,
+        block.clientId ? (clientNames.get(block.clientId) ?? 'Unknown client') : null
+    ].filter(Boolean).join(' • ');
 
     return (
         <div className="bg-card border border-border rounded-xl flex flex-col h-full overflow-hidden">
@@ -157,7 +166,7 @@ export const WeeklyView: React.FC<WeeklyViewProps> = ({ blocks, currentDate }) =
                                                 height: `${Math.max(16, getHeight(block.durationMinutes)) - 2}px`, // Subtract 2px for gap
                                                 borderColor: block.type === 'focus' ? '#00FF94' : block.type === 'meeting' ? '#4D96FF' : block.type === 'break' ? '#FFB347' : '#A0A0A0',
                                             }}
-                                            title={`${block.title} (${block.startTime} - ${block.endTime})`}
+                                            title={`${block.title}${getTagLabel(block) ? ` — ${getTagLabel(block)}` : ''} (${block.startTime} - ${block.endTime})`}
                                         >
                                             <div className="font-bold truncate text-white leading-tight">{block.title}</div>
                                         </div>

@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Play, Pause, Square, ChevronDown, Coffee, Brain, Battery, Plus, Save, RefreshCw, Maximize2, Minimize2, Monitor, Loader2, Zap, X, Check, Edit2, Trash2, AlertTriangle, Volume2, VolumeX } from 'lucide-react';
-import { TimerState, CategoryType, Category, TimeBlock } from '../types';
+import { TimerState, CategoryType, Category, TimeBlock, Client, Project } from '../types';
 import { addCategory, deleteCategory, updateCategory, addTimeBlock } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { soundManager } from '../utils/SoundManager';
@@ -29,6 +29,9 @@ interface FocusTimerProps {
     onTimerComplete?: (block?: TimeBlock) => void;
     isDevMode?: boolean;
     categories: Category[];
+    clients?: Client[];
+    projects?: Project[];
+    isDataLoaded?: boolean;
     onCategoryChange?: () => void;
 }
 
@@ -36,6 +39,9 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     onTimerComplete, 
     isDevMode = false,
     categories,
+    clients = [],
+    projects = [],
+    isDataLoaded = true,
     onCategoryChange
 }) => {
   const { user } = useAuth();
@@ -49,6 +55,8 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   
   // Category UI
   const [activeCategory, setActiveCategory] = useState<Category | null>(null);
+  const [activeClient, setActiveClient] = useState<Client | null>(null);
+  const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isAddingCategory, setIsAddingCategory] = useState(false);
   const [newCategoryTitle, setNewCategoryTitle] = useState('');
@@ -70,11 +78,31 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   const isTimerActive = timerState !== TimerState.IDLE;
   
   // Refs for current data snapshot (used in callbacks)
-  const stateRef = useRef({ categories, user, activeCategory });
+  const stateRef = useRef({ categories, user, activeCategory, activeClient, activeProject });
 
   useEffect(() => {
-    stateRef.current = { categories, user, activeCategory };
-  }, [categories, user, activeCategory]);
+    stateRef.current = { categories, user, activeCategory, activeClient, activeProject };
+  }, [categories, user, activeCategory, activeClient, activeProject]);
+
+  const activeClients = clients.filter(c => !c.isDeleted);
+  const activeProjects = projects.filter(p => !p.isDeleted);
+  const selectableProjects = activeProjects.filter(p => !activeClient || !p.clientId || p.clientId === activeClient.id);
+
+  // If a selected client/project is deleted elsewhere, drop the stale selection.
+  useEffect(() => {
+    setActiveClient(prev => (prev ? activeClients.find(c => c.id === prev.id) ?? null : null));
+    setActiveProject(prev => (prev ? activeProjects.find(p => p.id === prev.id) ?? null : null));
+  }, [clients, projects]);
+
+  // Keep the client selector aligned when the active project's client changes.
+  useEffect(() => {
+    if (!activeProject?.clientId || activeClient?.id === activeProject.clientId) return;
+    const client = activeClients.find(c => c.id === activeProject.clientId);
+    if (client) {
+      setActiveClient(client);
+      sendCommand('SET_CLIENT', client.id);
+    }
+  }, [activeProject, clients]);
 
   // Preload Sounds
   useEffect(() => {
@@ -95,6 +123,28 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         });
     }
   }, [categories]); // <-- REMOVED activeCategory from dependencies
+
+  // Sync clients/projects to Electron once initial data is loaded, so startup
+  // never clears the restored selection with an empty pre-fetch list.
+  useEffect(() => {
+    if (!isDataLoaded || !(window as any).electron) return;
+    (window as any).electron.send('timer-command', {
+        type: 'SYNC_CLIENTS',
+        payload: {
+            clients: clients.map(c => ({ id: c.id, name: c.name, isDeleted: !!c.isDeleted }))
+        }
+    });
+  }, [clients, isDataLoaded]);
+
+  useEffect(() => {
+    if (!isDataLoaded || !(window as any).electron) return;
+    (window as any).electron.send('timer-command', {
+        type: 'SYNC_PROJECTS',
+        payload: {
+            projects: projects.map(p => ({ id: p.id, name: p.name, clientId: p.clientId ?? null, isDeleted: !!p.isDeleted }))
+        }
+    });
+  }, [projects, isDataLoaded]);
 
   // Fullscreen Listener
   useEffect(() => {
@@ -152,7 +202,12 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
 
   // --- SAVE LOGIC ---
   const saveSession = async (durationMinutes: number, completedMode: string) => {
-    const { user: currentUser, activeCategory: currentCat } = stateRef.current;
+    const {
+      user: currentUser,
+      activeCategory: currentCat,
+      activeClient: currentClient,
+      activeProject: currentProject
+    } = stateRef.current;
     
     const now = new Date();
     const effectiveDuration = Math.max(1, Math.round(durationMinutes));
@@ -174,6 +229,9 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         type = currentCat.type;
     }
 
+    const projectId = isModeFocus ? (currentProject?.id ?? null) : null;
+    const clientId = isModeFocus ? (currentProject?.clientId ?? currentClient?.id ?? null) : null;
+
     const newBlock: TimeBlock = {
         id: generateUUID(),
         title: title,
@@ -183,6 +241,8 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         durationMinutes: effectiveDuration,
         type: type,
         categoryId: categoryId,
+        clientId: clientId,
+        projectId: projectId,
         isPlanned: false, 
         date: now.toISOString().split('T')[0]
     };
@@ -219,6 +279,12 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
           // Note: We check if data.activeCategory exists to avoid nulling it out if payload is partial
           if (data.activeCategory !== undefined) {
               setActiveCategory(data.activeCategory);
+          }
+          if (data.activeClient !== undefined) {
+              setActiveClient(data.activeClient);
+          }
+          if (data.activeProject !== undefined) {
+              setActiveProject(data.activeProject);
           }
       });
 
@@ -283,6 +349,41 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       setIsDropdownOpen(false);
       // Send Truth to Electron
       sendCommand('SET_CATEGORY', cat.id);
+  };
+
+  const handleSelectClient = (clientId: string) => {
+      if (!clientId) {
+          setActiveClient(null);
+          sendCommand('SET_CLIENT', null);
+          return;
+      }
+      const client = activeClients.find(c => c.id === clientId) ?? null;
+      setActiveClient(client);
+      // If the current project belongs to a different client, clear it.
+      if (client && activeProject && activeProject.clientId && activeProject.clientId !== client.id) {
+          setActiveProject(null);
+          sendCommand('SET_PROJECT', null);
+      }
+      sendCommand('SET_CLIENT', client?.id ?? null);
+  };
+
+  const handleSelectProject = (projectId: string) => {
+      if (!projectId) {
+          setActiveProject(null);
+          sendCommand('SET_PROJECT', null);
+          return;
+      }
+      const project = activeProjects.find(p => p.id === projectId) ?? null;
+      setActiveProject(project);
+      // Selecting a project that belongs to a client auto-selects that client.
+      if (project?.clientId) {
+          const client = activeClients.find(c => c.id === project.clientId);
+          if (client) {
+              setActiveClient(client);
+              sendCommand('SET_CLIENT', client.id);
+          }
+      }
+      sendCommand('SET_PROJECT', project?.id ?? null);
   };
 
   const handleAddCategory = async () => {
@@ -399,7 +500,7 @@ const handleEditCategory = async () => {
       </div>
 
       {/* --- FIX 2: ADD CATEGORY UI --- */}
-      <div className={`relative mb-8 z-30 transition-all duration-300 ${isFocus && !isTimerActive ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4 pointer-events-none h-0 mb-0'}`}>
+      <div className={`relative mb-4 z-30 transition-all duration-300 ${isFocus && !isTimerActive ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4 pointer-events-none h-0 mb-0'}`}>
         <label className={`text-xs text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Current Category</label>
             
             {/* TOGGLE BETWEEN SELECT MODE AND ADD MODE */}
@@ -518,6 +619,40 @@ const handleEditCategory = async () => {
                     </button>
                 </div>
             )}
+      </div>
+
+      {/* --- CLIENT / PROJECT SELECTORS --- */}
+      <div className={`relative mb-8 z-20 transition-all duration-300 ${isFocus && !isTimerActive ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4 pointer-events-none h-0 mb-0'}`}>
+        <div className="grid grid-cols-2 gap-2 max-w-sm mx-auto">
+            <div>
+                <label className={`text-[10px] text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Client (optional)</label>
+                <select
+                    value={activeClient?.id ?? ''}
+                    onChange={(e) => handleSelectClient(e.target.value)}
+                    disabled={isTimerActive}
+                    className="w-full bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-accent-focus transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                    <option value="">No client</option>
+                    {activeClients.map(client => (
+                        <option key={client.id} value={client.id}>{client.name}</option>
+                    ))}
+                </select>
+            </div>
+            <div>
+                <label className={`text-[10px] text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Project (optional)</label>
+                <select
+                    value={activeProject?.id ?? ''}
+                    onChange={(e) => handleSelectProject(e.target.value)}
+                    disabled={isTimerActive}
+                    className="w-full bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-accent-focus transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                    <option value="">No project</option>
+                    {selectableProjects.map(project => (
+                        <option key={project.id} value={project.id}>{project.name}</option>
+                    ))}
+                </select>
+            </div>
+        </div>
       </div>
 
       <div onClick={toggleTimerPause} className={`flex-1 flex flex-col items-center justify-center mb-8 z-10 min-h-[120px] shrink-0 relative group ${timerState !== TimerState.IDLE ? 'cursor-pointer' : ''}`}>

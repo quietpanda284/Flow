@@ -32,7 +32,8 @@ Run from the project root.
 
 ### Data & dates
 - All HTTP calls go through `services/api.ts` (`fetchWithTimeout`, `/api` prefix, `credentials: 'include'`). Add new endpoints there rather than calling `fetch` in components. A 401 throws `UNAUTHORIZED`.
-- Categories use `type: 'focus' | 'meeting' | 'break' | 'other'`. Time blocks are `TimeBlock` objects (`id`, `title`, `app`, `date`, `startTime`, `endTime` in `HH:MM`, `durationMinutes`, `type`, `categoryId`, `isPlanned`). Breaks are generally excluded from productivity metrics (`utils/analytics.ts`).
+- Categories use `type: 'focus' | 'meeting' | 'break' | 'other'`. Time blocks are `TimeBlock` objects (`id`, `title`, `app`, `date`, `startTime`, `endTime` in `HH:MM`, `durationMinutes`, `type`, `categoryId`, optional `clientId` / `projectId`, `isPlanned`). Breaks are generally excluded from productivity metrics (`utils/analytics.ts`).
+- Clients and Projects are per-user, optionally linked (`Project.clientId`), and soft-deleted (`isDeleted`) so historical sessions keep their ids/names. Creating a name that matches a deleted row revives that row (same id); deleting a client unlinks its active projects, and historical blocks are never rewritten. Guest mode keeps client/project CRUD and tag selections in React/session state only.
 - Dates are stored as local `YYYY-MM-DD` strings. Convert using the `getTimezoneOffset()` pattern already used in `App.tsx`, `FocusTimer.tsx`, `Heatmap.tsx`, and `server/index.ts` — do not use plain `toISOString()` on local dates.
 - Guest mode (`user.isGuest`) must bypass backend persistence and keep changes in React state. Guard any new feature that calls the API or modifies persistent data.
 - Dev-only features (Test page, seed/reset, dev timer shortcut) must stay hidden unless `isDevMode` is true and the user is not a guest.
@@ -47,7 +48,8 @@ Run from the project root.
 ### Backend & storage
 - Backend is `server/index.ts` (Express + Sequelize, port 3006). Models and routes live there; all data queries must be scoped to `req.user.id` (JWT from the `token` cookie verified by `verifyToken`).
 - Default config is MySQL (`DB_DIALECT=mysql`) with automatic fallback to SQLite (`DB_STORAGE || 'database.sqlite'` in the server working directory, normally project root). Keep `schema.sql` aligned when models change.
-- `.env` is loaded via `dotenv/config`. Do not commit real secrets; treat `.env` as sensitive. Note `.env` and `database.sqlite` are currently not listed in `.gitignore`.
+- `.env` is loaded via `dotenv/config`. Do not commit real secrets; treat `.env` as sensitive. `.env` is currently not listed in `.gitignore`.
+- `database.sqlite` holds local user data and is gitignored (along with journal/WAL files). Keep the empty-schema `database.template.sqlite` up to date when models change; copy it to `database.sqlite` for a fresh local database, or let Sequelize create it on startup.
 - Sound assets live in `public/sounds/` and are referenced by `utils/SoundManager.ts` via `/sounds/...` (Vite serves `public/` at root and copies it to `dist/`). Because Vite uses `base: './'` for Electron, prefer `import.meta.env.BASE_URL` if touching asset URLs.
 
 ### Code style

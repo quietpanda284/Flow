@@ -1,5 +1,5 @@
 
-import { CategoryStat, TimeBlock, CategoryType, Category } from '../types';
+import { CategoryStat, TimeBlock, CategoryType, Category, Client, Project } from '../types';
 
 const API_URL = '/api';
 
@@ -127,24 +127,92 @@ export const deleteCategory = async (id: string): Promise<boolean> => {
 
 // --- Time Blocks Service ---
 
-export const getPlannedBlocks = async (date?: string, endDate?: string): Promise<TimeBlock[]> => {
-    let query = '?type=planned';
-    if (date) query += `&date=${date}`;
-    if (endDate) query = `?type=planned&startDate=${date}&endDate=${endDate}`; // Override if range is present
-    
-    return await fetchWithTimeout(`/blocks${query}`);
+export interface BlockFilters {
+    clientId?: string; // client id, or 'none' for unassigned
+    projectId?: string; // project id, or 'none' for unassigned
+}
+
+function buildBlockQuery(type: 'planned' | 'actual', date?: string, endDate?: string, filters?: BlockFilters): string {
+    const params = new URLSearchParams({ type });
+    if (date && endDate) {
+        params.set('startDate', date);
+        params.set('endDate', endDate);
+    } else if (date) {
+        params.set('date', date);
+    }
+    if (filters?.clientId) params.set('clientId', filters.clientId);
+    if (filters?.projectId) params.set('projectId', filters.projectId);
+    return `/blocks?${params.toString()}`;
+}
+
+export const getPlannedBlocks = async (date?: string, endDate?: string, filters?: BlockFilters): Promise<TimeBlock[]> => {
+    return await fetchWithTimeout(buildBlockQuery('planned', date, endDate, filters));
 };
 
-export const getActualBlocks = async (date?: string, endDate?: string): Promise<TimeBlock[]> => {
-    let query = '?type=actual';
-    if (date) query += `&date=${date}`;
-    if (endDate) query = `?type=actual&startDate=${date}&endDate=${endDate}`;
-    
-    return await fetchWithTimeout(`/blocks${query}`);
+export const getActualBlocks = async (date?: string, endDate?: string, filters?: BlockFilters): Promise<TimeBlock[]> => {
+    return await fetchWithTimeout(buildBlockQuery('actual', date, endDate, filters));
 };
 
-export const getFocusHistory = async (): Promise<{ date: string, totalMinutes: number }[]> => {
-    return await fetchWithTimeout('/history');
+export const getFocusHistory = async (filters?: BlockFilters): Promise<{ date: string, totalMinutes: number }[]> => {
+    const params = new URLSearchParams();
+    if (filters?.clientId) params.set('clientId', filters.clientId);
+    if (filters?.projectId) params.set('projectId', filters.projectId);
+    const query = params.toString();
+    return await fetchWithTimeout(`/history${query ? `?${query}` : ''}`);
+};
+
+// --- Clients Service ---
+
+export const getClients = async (): Promise<Client[]> => {
+  return await fetchWithTimeout('/clients');
+};
+
+export const addClient = async (name: string): Promise<Client> => {
+  return await fetchWithTimeout('/clients', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  });
+};
+
+export const updateClient = async (id: string, name: string): Promise<Client> => {
+  return await fetchWithTimeout(`/clients/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  });
+};
+
+export const deleteClient = async (id: string): Promise<boolean> => {
+  await fetchWithTimeout(`/clients/${id}`, { method: 'DELETE' });
+  return true;
+};
+
+// --- Projects Service ---
+
+export const getProjects = async (): Promise<Project[]> => {
+  return await fetchWithTimeout('/projects');
+};
+
+export const addProject = async (name: string, clientId?: string | null): Promise<Project> => {
+  return await fetchWithTimeout('/projects', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, clientId: clientId || null })
+  });
+};
+
+export const updateProject = async (id: string, name: string, clientId?: string | null): Promise<Project> => {
+  return await fetchWithTimeout(`/projects/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, clientId: clientId || null })
+  });
+};
+
+export const deleteProject = async (id: string): Promise<boolean> => {
+  await fetchWithTimeout(`/projects/${id}`, { method: 'DELETE' });
+  return true;
 };
 
 export const addTimeBlock = async (block: TimeBlock, isPlanned: boolean): Promise<TimeBlock> => {

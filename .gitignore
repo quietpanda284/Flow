@@ -12,6 +12,12 @@ dist
 dist-ssr
 *.local
 
+# Local SQLite database (keep database.template.sqlite as the empty schema template)
+database.sqlite
+database.sqlite-journal
+database.sqlite-wal
+database.sqlite-shm
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

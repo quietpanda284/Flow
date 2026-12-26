@@ -50,6 +50,21 @@ class Category extends Model<InferAttributes<Category>, InferCreationAttributes<
   declare type: 'focus' | 'meeting' | 'break' | 'other';
 }
 
+class Client extends Model<InferAttributes<Client>, InferCreationAttributes<Client>> {
+  declare id: CreationOptional<string>;
+  declare userId: string; // Foreign Key
+  declare name: string;
+  declare isDeleted: CreationOptional<boolean>;
+}
+
+class Project extends Model<InferAttributes<Project>, InferCreationAttributes<Project>> {
+  declare id: CreationOptional<string>;
+  declare userId: string; // Foreign Key
+  declare name: string;
+  declare clientId: CreationOptional<string | null>;
+  declare isDeleted: CreationOptional<boolean>;
+}
+
 class TimeBlock extends Model<InferAttributes<TimeBlock>, InferCreationAttributes<TimeBlock>> {
   declare id: CreationOptional<string>;
   declare userId: string; // Foreign Key
@@ -61,6 +76,8 @@ class TimeBlock extends Model<InferAttributes<TimeBlock>, InferCreationAttribute
   declare durationMinutes: number;
   declare type: string;
   declare categoryId: CreationOptional<string | null>;
+  declare clientId: CreationOptional<string | null>;
+  declare projectId: CreationOptional<string | null>;
   declare description: CreationOptional<string>;
   declare isPlanned: CreationOptional<boolean>;
 }
@@ -79,6 +96,21 @@ const initModels = (seq: Sequelize) => {
         type: { type: DataTypes.ENUM('focus', 'meeting', 'break', 'other'), allowNull: false },
     }, { sequelize: seq, modelName: 'Category' });
 
+    (Client as any).init({
+        id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+        userId: { type: DataTypes.UUID, allowNull: false },
+        name: { type: DataTypes.STRING, allowNull: false },
+        isDeleted: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    }, { sequelize: seq, modelName: 'Client' });
+
+    (Project as any).init({
+        id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+        userId: { type: DataTypes.UUID, allowNull: false },
+        name: { type: DataTypes.STRING, allowNull: false },
+        clientId: { type: DataTypes.STRING, allowNull: true },
+        isDeleted: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    }, { sequelize: seq, modelName: 'Project' });
+
     (TimeBlock as any).init({
         id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
         userId: { type: DataTypes.UUID, allowNull: false }, // Link to User
@@ -90,9 +122,33 @@ const initModels = (seq: Sequelize) => {
         durationMinutes: { type: DataTypes.INTEGER, allowNull: false },
         type: { type: DataTypes.STRING, allowNull: false },
         categoryId: { type: DataTypes.STRING, allowNull: true },
+        clientId: { type: DataTypes.STRING, allowNull: true },
+        projectId: { type: DataTypes.STRING, allowNull: true },
         description: { type: DataTypes.TEXT, allowNull: true },
         isPlanned: { type: DataTypes.BOOLEAN, defaultValue: false },
     }, { sequelize: seq, modelName: 'TimeBlock' });
+};
+
+// --- CLIENT / PROJECT HELPERS ---
+
+const normalizeOptionalId = (value: any): string | null => {
+    if (value === undefined || value === null || value === '' || value === 'none') return null;
+    return String(value);
+};
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+const findActiveClientForUser = async (clientId: string, userId: string) => {
+    return await (Client as any).findOne({ where: { id: clientId, userId, isDeleted: false } });
+};
+
+const applyBlockTagFilters = (where: any, query: any) => {
+    if (query.clientId !== undefined && query.clientId !== '' && query.clientId !== 'all') {
+        where.clientId = query.clientId === 'none' ? { [Op.is]: null } : query.clientId;
+    }
+    if (query.projectId !== undefined && query.projectId !== '' && query.projectId !== 'all') {
+        where.projectId = query.projectId === 'none' ? { [Op.is]: null } : query.projectId;
+    }
 };
 
 // --- AUTH MIDDLEWARE ---
@@ -211,6 +267,8 @@ app.delete('/api/auth/account', verifyToken, async (req, res) => {
     try {
         // Cascade delete (simulated manually for SQLite safety/consistency across DBs)
         await (TimeBlock as any).destroy({ where: { userId } });
+        await (Project as any).destroy({ where: { userId } });
+        await (Client as any).destroy({ where: { userId } });
         await (Category as any).destroy({ where: { userId } });
         await (User as any).destroy({ where: { id: userId } });
         
@@ -260,6 +318,141 @@ app.delete('/api/categories/:id', verifyToken, async (req, res) => {
     else res.status(404).json({ error: 'Category not found or access denied' });
 });
 
+// --- CLIENTS ROUTES ---
+
+app.get('/api/clients', verifyToken, async (req, res) => {
+    const userId = (req as any).user.id;
+    try {
+        // Includes soft-deleted rows so history can still resolve names.
+        const clients = await (Client as any).findAll({ where: { userId }, order: [['name', 'ASC']] });
+        res.json(clients);
+    } catch (e) { res.status(500).json({ error: 'Failed to fetch clients' }); }
+});
+
+app.post('/api/clients', verifyToken, async (req, res) => {
+    const userId = (req as any).user.id;
+    const name = String(req.body?.name ?? '').trim();
+    if (!name) return res.status(400).json({ error: 'Name required' });
+    try {
+        const all = await (Client as any).findAll({ where: { userId } });
+        const existing = all.find((c: any) => sameName(c.name, name));
+        if (existing) {
+            if (!existing.isDeleted) return res.status(400).json({ error: 'Client already exists' });
+            // Revive the soft-deleted row so historical sessions keep pointing at the same id.
+            existing.name = name;
+            existing.isDeleted = false;
+            await existing.save();
+            return res.json(existing);
+        }
+        const client = await (Client as any).create({ userId, name });
+        res.json(client);
+    } catch (e) { res.status(400).json({ error: 'Failed to create client' }); }
+});
+
+app.put('/api/clients/:id', verifyToken, async (req, res) => {
+    const userId = (req as any).user.id;
+    const name = String(req.body?.name ?? '').trim();
+    if (!name) return res.status(400).json({ error: 'Name required' });
+    try {
+        const client = await (Client as any).findOne({ where: { id: req.params.id, userId, isDeleted: false } });
+        if (!client) return res.status(404).json({ error: 'Client not found or access denied' });
+        const all = await (Client as any).findAll({ where: { userId } });
+        const collision = all.find((c: any) => c.id !== client.id && sameName(c.name, name));
+        if (collision) return res.status(400).json({ error: 'Client name already exists' });
+        client.name = name;
+        await client.save();
+        res.json(client);
+    } catch (e) { res.status(500).json({ error: 'Failed to update client' }); }
+});
+
+app.delete('/api/clients/:id', verifyToken, async (req, res) => {
+    const userId = (req as any).user.id;
+    try {
+        const client = await (Client as any).findOne({ where: { id: req.params.id, userId, isDeleted: false } });
+        if (!client) return res.status(404).json({ error: 'Client not found or access denied' });
+        client.isDeleted = true;
+        await client.save();
+        // Unlink active projects; historical sessions keep their clientId untouched.
+        await (Project as any).update({ clientId: null }, { where: { userId, clientId: client.id, isDeleted: false } });
+        res.json({ success: true, id: client.id });
+    } catch (e) { res.status(500).json({ error: 'Failed to delete client' }); }
+});
+
+// --- PROJECTS ROUTES ---
+
+app.get('/api/projects', verifyToken, async (req, res) => {
+    const userId = (req as any).user.id;
+    try {
+        // Includes soft-deleted rows so history can still resolve names.
+        const projects = await (Project as any).findAll({ where: { userId }, order: [['name', 'ASC']] });
+        res.json(projects);
+    } catch (e) { res.status(500).json({ error: 'Failed to fetch projects' }); }
+});
+
+app.post('/api/projects', verifyToken, async (req, res) => {
+    const userId = (req as any).user.id;
+    const name = String(req.body?.name ?? '').trim();
+    if (!name) return res.status(400).json({ error: 'Name required' });
+    const requestedClientId = normalizeOptionalId(req.body?.clientId);
+    try {
+        let clientId: string | null = null;
+        if (requestedClientId) {
+            const client = await findActiveClientForUser(requestedClientId, userId);
+            if (!client) return res.status(400).json({ error: 'Client not found' });
+            clientId = client.id;
+        }
+        const all = await (Project as any).findAll({ where: { userId } });
+        const existing = all.find((p: any) => sameName(p.name, name));
+        if (existing) {
+            if (!existing.isDeleted) return res.status(400).json({ error: 'Project already exists' });
+            // Revive the soft-deleted row so historical sessions keep pointing at the same id.
+            existing.name = name;
+            existing.clientId = clientId;
+            existing.isDeleted = false;
+            await existing.save();
+            return res.json(existing);
+        }
+        const project = await (Project as any).create({ userId, name, clientId });
+        res.json(project);
+    } catch (e) { res.status(400).json({ error: 'Failed to create project' }); }
+});
+
+app.put('/api/projects/:id', verifyToken, async (req, res) => {
+    const userId = (req as any).user.id;
+    const name = String(req.body?.name ?? '').trim();
+    if (!name) return res.status(400).json({ error: 'Name required' });
+    const requestedClientId = normalizeOptionalId(req.body?.clientId);
+    try {
+        const project = await (Project as any).findOne({ where: { id: req.params.id, userId, isDeleted: false } });
+        if (!project) return res.status(404).json({ error: 'Project not found or access denied' });
+        let clientId: string | null = null;
+        if (requestedClientId) {
+            const client = await findActiveClientForUser(requestedClientId, userId);
+            if (!client) return res.status(400).json({ error: 'Client not found' });
+            clientId = client.id;
+        }
+        const all = await (Project as any).findAll({ where: { userId } });
+        const collision = all.find((p: any) => p.id !== project.id && sameName(p.name, name));
+        if (collision) return res.status(400).json({ error: 'Project name already exists' });
+        project.name = name;
+        project.clientId = clientId;
+        await project.save();
+        res.json(project);
+    } catch (e) { res.status(500).json({ error: 'Failed to update project' }); }
+});
+
+app.delete('/api/projects/:id', verifyToken, async (req, res) => {
+    const userId = (req as any).user.id;
+    try {
+        const project = await (Project as any).findOne({ where: { id: req.params.id, userId, isDeleted: false } });
+        if (!project) return res.status(404).json({ error: 'Project not found or access denied' });
+        // Soft delete: historical sessions keep their projectId untouched.
+        project.isDeleted = true;
+        await project.save();
+        res.json({ success: true, id: project.id });
+    } catch (e) { res.status(500).json({ error: 'Failed to delete project' }); }
+});
+
 app.get('/api/blocks', verifyToken, async (req, res) => {
     const userId = (req as any).user.id;
     const { type, date, startDate, endDate } = req.query;
@@ -272,6 +465,8 @@ app.get('/api/blocks', verifyToken, async (req, res) => {
     } else if (date) {
         where.date = date;
     }
+
+    applyBlockTagFilters(where, req.query);
     
     const blocks = await (TimeBlock as any).findAll({ where, order: [['date', 'ASC'], ['startTime', 'ASC']] });
     res.json(blocks);
@@ -303,9 +498,11 @@ app.delete('/api/blocks/:id', verifyToken, async (req, res) => {
 app.get('/api/history', verifyToken, async (req, res) => {
     const userId = (req as any).user.id;
     try {
+        const where: any = { userId, isPlanned: false, type: ['focus', 'meeting', 'other'] };
+        applyBlockTagFilters(where, req.query);
         const blocks = await (TimeBlock as any).findAll({
             // Include focus, meeting, and other (exclude breaks implicitly by listing productive types)
-            where: { userId, isPlanned: false, type: ['focus', 'meeting', 'other'] },
+            where,
             attributes: ['date', [sequelize.fn('SUM', sequelize.col('durationMinutes')), 'totalMinutes']],
             group: ['date'],
             raw: true
@@ -320,6 +517,8 @@ app.post('/api/reset', verifyToken, async (req, res) => {
     try {
         // Only delete data for THIS user
         await (TimeBlock as any).destroy({ where: { userId } });
+        await (Project as any).destroy({ where: { userId } });
+        await (Client as any).destroy({ where: { userId } });
         await (Category as any).destroy({ where: { userId } });
         
         // Re-seed defaults for this user so the UI isn't empty
@@ -359,11 +558,32 @@ app.post('/api/seed', verifyToken, async (req, res) => {
         const meetingCat = allCats.find((c: any) => c.type === 'meeting') || allCats.find((c: any) => c.type === 'focus') || allCats[0];
         const breakCat = allCats.find((c: any) => c.type === 'break') || allCats[0];
 
+        // 3. Ensure a sample Client and Project exist for seeded blocks
+        let seedClient = await (Client as any).findOne({ where: { userId, name: 'Acme Corp' } });
+        if (!seedClient) {
+            seedClient = await (Client as any).create({ userId, name: 'Acme Corp' });
+        } else if (seedClient.isDeleted) {
+            seedClient.isDeleted = false;
+            await seedClient.save();
+        }
+
+        let seedProject = await (Project as any).findOne({ where: { userId, name: 'Flow Redesign' } });
+        if (!seedProject) {
+            seedProject = await (Project as any).create({ userId, name: 'Flow Redesign', clientId: seedClient.id });
+        } else if (seedProject.isDeleted || seedProject.clientId !== seedClient.id) {
+            seedProject.isDeleted = false;
+            seedProject.clientId = seedClient.id;
+            await seedProject.save();
+        }
+
+        const tag = { clientId: seedClient.id, projectId: seedProject.id };
+        const untagged = { clientId: null, projectId: null };
+
         await (TimeBlock as any).bulkCreate([
-            { userId, title: 'Deep Work', app: 'VS Code', date, startTime: '09:00', endTime: '11:00', durationMinutes: 120, type: focusCat.type, categoryId: focusCat.id, isPlanned: true },
-            { userId, title: 'Team Sync', app: 'Slack', date, startTime: '11:00', endTime: '11:30', durationMinutes: 30, type: meetingCat.type, categoryId: meetingCat.id, isPlanned: true },
-            { userId, title: 'Project Review', app: 'Linear', date, startTime: '13:00', endTime: '14:00', durationMinutes: 60, type: focusCat.type, categoryId: focusCat.id, isPlanned: false },
-            { userId, title: 'Lunch', app: 'Life', date, startTime: '12:00', endTime: '12:45', durationMinutes: 45, type: 'break', categoryId: breakCat?.id || null, isPlanned: true }
+            { userId, title: 'Deep Work', app: 'VS Code', date, startTime: '09:00', endTime: '11:00', durationMinutes: 120, type: focusCat.type, categoryId: focusCat.id, isPlanned: true, ...tag },
+            { userId, title: 'Team Sync', app: 'Slack', date, startTime: '11:00', endTime: '11:30', durationMinutes: 30, type: meetingCat.type, categoryId: meetingCat.id, isPlanned: true, ...tag },
+            { userId, title: 'Project Review', app: 'Linear', date, startTime: '13:00', endTime: '14:00', durationMinutes: 60, type: focusCat.type, categoryId: focusCat.id, isPlanned: false, ...tag },
+            { userId, title: 'Lunch', app: 'Life', date, startTime: '12:00', endTime: '12:45', durationMinutes: 45, type: 'break', categoryId: breakCat?.id || null, isPlanned: true, ...untagged }
         ]);
         
         res.json({ success: true, message: "Seeded data successfully" });

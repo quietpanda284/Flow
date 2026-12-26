@@ -1,6 +1,6 @@
 
 import React from 'react';
-import { Settings, Home, Timer, Zap, Map, Database, User } from 'lucide-react';
+import { Settings, Home, Timer, Zap, Map, Database, User, FolderKanban, Building2 } from 'lucide-react';
 
 interface SidebarProps {
   activePage: string;
@@ -12,6 +12,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activePage, onNavigate, isDevM
   const items = [
     { name: 'Home', icon: Home },
     { name: 'Plan', icon: Map },
+    { name: 'Projects', icon: FolderKanban },
+    { name: 'Clients', icon: Building2 },
     { name: 'Trends', icon: Zap },
     { name: 'Focus', icon: Timer },
     // Only show Test page if Developer Mode is enabled

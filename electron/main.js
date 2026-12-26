@@ -24,6 +24,10 @@ let timerState = {
     mode: 'FOCUS_25',
     activeCategory: null, // { id, name, type }
     availableCategories: [], // Cache for widget
+    activeClient: null, // { id, name }
+    availableClients: [],
+    activeProject: null, // { id, name, clientId }
+    availableProjects: [],
     
     // Persistent Data
     totalFocusTime: 0, // Total seconds focused lifetime
@@ -35,6 +39,8 @@ let timerState = {
 // Track what we sent last time to avoid sending duplicate heavy objects over IPC
 let lastSentCategoriesHash = '';
 let lastSentActiveCategoryHash = '';
+let lastSentActiveClientHash = '';
+let lastSentActiveProjectHash = '';
 
 let autoSaveHandle = null;
 let showWidgetTimeout = null;
@@ -209,6 +215,20 @@ function broadcastTimerUpdate(force = false) {
     if (force || currentActiveCategoryHash !== lastSentActiveCategoryHash) {
         payload.activeCategory = timerState.activeCategory;
         lastSentActiveCategoryHash = currentActiveCategoryHash;
+        hasHeavyChanges = true;
+    }
+
+    const currentActiveClientHash = JSON.stringify(timerState.activeClient);
+    if (force || currentActiveClientHash !== lastSentActiveClientHash) {
+        payload.activeClient = timerState.activeClient;
+        lastSentActiveClientHash = currentActiveClientHash;
+        hasHeavyChanges = true;
+    }
+
+    const currentActiveProjectHash = JSON.stringify(timerState.activeProject);
+    if (force || currentActiveProjectHash !== lastSentActiveProjectHash) {
+        payload.activeProject = timerState.activeProject;
+        lastSentActiveProjectHash = currentActiveProjectHash;
         hasHeavyChanges = true;
     }
 
@@ -418,6 +438,98 @@ ipcMain.on('timer-command', (event, cmd) => {
                 broadcastTimerUpdate(true); // Force update to sync widget
             }
             break;
+        case 'SET_CLIENT': {
+            const clientId = cmd.payload;
+            if (!clientId) {
+                if (timerState.activeClient) {
+                    timerState.activeClient = null;
+                    broadcastTimerUpdate(true);
+                    saveUserData();
+                }
+                break;
+            }
+            const client = timerState.availableClients.find(c => c.id === clientId && !c.isDeleted);
+            if (client) {
+                timerState.activeClient = { id: client.id, name: client.name };
+                if (timerState.activeProject && timerState.activeProject.clientId && timerState.activeProject.clientId !== client.id) {
+                    timerState.activeProject = null;
+                }
+                broadcastTimerUpdate(true);
+                saveUserData();
+            }
+            break;
+        }
+        case 'SET_PROJECT': {
+            const projectId = cmd.payload;
+            if (!projectId) {
+                if (timerState.activeProject) {
+                    timerState.activeProject = null;
+                    broadcastTimerUpdate(true);
+                    saveUserData();
+                }
+                break;
+            }
+            const project = timerState.availableProjects.find(p => p.id === projectId && !p.isDeleted);
+            if (project) {
+                timerState.activeProject = { id: project.id, name: project.name, clientId: project.clientId ?? null };
+                if (project.clientId) {
+                    const client = timerState.availableClients.find(c => c.id === project.clientId && !c.isDeleted);
+                    if (client) timerState.activeClient = { id: client.id, name: client.name };
+                }
+                broadcastTimerUpdate(true);
+                saveUserData();
+            }
+            break;
+        }
+        case 'SYNC_CLIENTS': {
+            const newClients = cmd.payload.clients || [];
+            let changed = false;
+            if (JSON.stringify(newClients) !== JSON.stringify(timerState.availableClients)) {
+                timerState.availableClients = newClients;
+                changed = true;
+            }
+            if (timerState.activeClient) {
+                const found = newClients.find(c => c.id === timerState.activeClient.id);
+                if (!found || found.isDeleted) {
+                    timerState.activeClient = null;
+                    changed = true;
+                } else if (found.name !== timerState.activeClient.name) {
+                    timerState.activeClient = { id: found.id, name: found.name };
+                    changed = true;
+                }
+            }
+            if (changed) {
+                broadcastTimerUpdate(true);
+                saveUserData();
+            }
+            break;
+        }
+        case 'SYNC_PROJECTS': {
+            const newProjects = cmd.payload.projects || [];
+            let changed = false;
+            if (JSON.stringify(newProjects) !== JSON.stringify(timerState.availableProjects)) {
+                timerState.availableProjects = newProjects;
+                changed = true;
+            }
+            if (timerState.activeProject) {
+                const found = newProjects.find(p => p.id === timerState.activeProject.id);
+                if (!found || found.isDeleted) {
+                    timerState.activeProject = null;
+                    changed = true;
+                } else {
+                    const next = { id: found.id, name: found.name, clientId: found.clientId ?? null };
+                    if (JSON.stringify(next) !== JSON.stringify(timerState.activeProject)) {
+                        timerState.activeProject = next;
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                broadcastTimerUpdate(true);
+                saveUserData();
+            }
+            break;
+        }
     }
 });
 
