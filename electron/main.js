@@ -55,12 +55,13 @@ function loadUserData() {
                 ...dataToRestore
             };
             
+            // A timer session must never survive an app restart.
+            // Always restore in a clean, stopped state with a full timer for the saved mode.
+            timerState.handle = null;
+            timerState.status = 'IDLE';
+            timerState.secondsRemaining = timerState.totalDuration;
+
             console.log('User data loaded successfully.');
-            
-            // If timer was running when app closed, resume it
-            if (timerState.status === 'RUNNING') {
-                resumeTimer();
-            }
         }
     } catch (error) {
         console.error('Failed to load user data:', error);
@@ -549,7 +550,18 @@ app.whenReady().then(() => {
   });
 });
 
+// Called while the app is closing: stop counting and leave a clean IDLE snapshot on disk.
+function stopTimerForShutdown() {
+    if (timerState.handle) {
+        clearInterval(timerState.handle);
+        timerState.handle = null;
+    }
+    timerState.status = 'IDLE';
+    timerState.secondsRemaining = timerState.totalDuration;
+}
+
 app.on('will-quit', () => {
+  stopTimerForShutdown();
   saveUserData(); // SAVE
   globalShortcut.unregisterAll();
   if (autoSaveHandle) clearInterval(autoSaveHandle);
@@ -557,6 +569,7 @@ app.on('will-quit', () => {
 });
 
 app.on('window-all-closed', () => {
+  stopTimerForShutdown();
   saveUserData(); // SAVE
   if (process.platform !== 'darwin') app.quit();
 });
