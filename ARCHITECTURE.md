@@ -92,7 +92,7 @@ Everything the user sees. Built with React 19, TypeScript, Tailwind CSS, and `lu
 | Global styles / Tailwind entry | Imports Tailwind v4 (`@import "tailwindcss"`) and loads the JS theme via `@config "./tailwind.config.js"`, plus dark base styles, scrollbar styling, and Electron drag-region helpers (`.app-drag-region`, `.drag-none`). | `index.css` |
 | Tailwind theme | Custom colors (`background`, `card`, `border`, `accent.focus/meeting/break/other`) and font families (`Inter`, `Bebas Neue`), loaded through `@config`. | `tailwind.config.js` |
 | PostCSS config | Tailwind v4 PostCSS plugin (`@tailwindcss/postcss`) + autoprefixer. | `postcss.config.js` |
-| Vite config | React plugin, `base: './'` for Electron file loading, dev server on port 3000 with `/api` proxied to `http://127.0.0.1:3006`. | `vite.config.ts` |
+| Vite config | React plugin, `base: './'` for Electron file loading, dev server on port 3000 with `/api` proxied to `http://127.0.0.1:3006`. Watcher ignores `*.sqlite*` and `logs/` so database writes and dev logs do not trigger full page reloads that reset React state. | `vite.config.ts` |
 | Vite client types | Reference to `vite/client` so TypeScript 7 recognizes CSS and other Vite side-effect imports. | `vite-env.d.ts` |
 | TypeScript config | Strict TS config, `noEmit`, `react-jsx`, includes project and `server`. | `tsconfig.json` |
 | Project description | App name/description metadata. | `metadata.json` |
