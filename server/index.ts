@@ -17,6 +17,8 @@ const DB_PASS = process.env.DB_PASS || '12345678';
 const DB_HOST = process.env.DB_HOST || '127.0.0.1';
 const DB_PORT = parseInt(process.env.DB_PORT || '3306', 10);
 const JWT_SECRET = process.env.JWT_SECRET || 'flowstate_secret_key_change_me';
+const SESSION_JWT_EXPIRES_IN = '30d' as const;
+const SESSION_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const app = express();
 
@@ -189,8 +191,8 @@ app.post('/api/auth/login', async (req, res) => {
         if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
             return res.status(400).json({ error: 'Invalid credentials' });
         }
-        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
-        res.cookie('token', token, { httpOnly: true, secure: false, sameSite: 'lax', maxAge: 7 * 24 * 3600000 } as any);
+        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: SESSION_JWT_EXPIRES_IN });
+        res.cookie('token', token, { httpOnly: true, secure: false, sameSite: 'lax', maxAge: SESSION_COOKIE_MAX_AGE_MS } as any);
         res.json({ success: true, user: { id: user.id, username: user.username } });
     } catch (err) {
         res.status(500).json({ error: 'Login failed' });
@@ -212,8 +214,8 @@ app.post('/api/auth/register', async (req, res) => {
         // Seed default categories for this new user
         await seedDefaultCategoriesForUser(user.id);
         
-        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '7d' });
-        res.cookie('token', token, { httpOnly: true, secure: false, sameSite: 'lax', maxAge: 7 * 24 * 3600000 } as any);
+        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: SESSION_JWT_EXPIRES_IN });
+        res.cookie('token', token, { httpOnly: true, secure: false, sameSite: 'lax', maxAge: SESSION_COOKIE_MAX_AGE_MS } as any);
         res.json({ success: true, user: { id: user.id, username: user.username } });
     } catch (err) {
         console.error(err);
