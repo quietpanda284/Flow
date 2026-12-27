@@ -154,7 +154,10 @@ export const TrendsView: React.FC<TrendsViewProps> = ({
     const projectNames = useMemo(() => new Map(projects.map(p => [p.id, p.name])), [projects]);
     const clientNames = useMemo(() => new Map(clients.map(c => [c.id, c.name])), [clients]);
     const projectRows = useMemo(() => buildBreakdown(filteredBlocks, 'projectId', projectNames, 'No project'), [filteredBlocks, projectNames]);
-    const clientRows = useMemo(() => buildBreakdown(filteredBlocks, 'clientId', clientNames, 'No client'), [filteredBlocks, clientNames]);
+    const clientRows = useMemo(
+        () => buildBreakdown(filteredBlocks, 'clientId', clientNames, 'No client').filter(row => row.id !== 'none'),
+        [filteredBlocks, clientNames]
+    );
 
     const hasFilters = clientFilter !== 'all' || projectFilter !== 'all';
 
