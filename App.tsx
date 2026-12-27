@@ -56,6 +56,7 @@ export default function App() {
   const [connectionError, setConnectionError] = useState(false);
   const [showWarning, setShowWarning] = useState(false);
 
+  const homeScrollRef = useRef<number | null>(null);
   const planScrollRef = useRef<number | null>(null);
   const lastFetchIdRef = useRef(0);
 
@@ -390,6 +391,8 @@ export default function App() {
                                 onAddBlock={() => {}}
                                 isInteractive={false}
                                 viewMode="review"
+                                initialScrollTop={homeScrollRef.current}
+                                onScroll={(scrollTop) => { homeScrollRef.current = scrollTop; }}
                             />
                         )}
                     </div>
