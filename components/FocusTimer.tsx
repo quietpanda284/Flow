@@ -339,7 +339,19 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
 
   const handleStart = () => {
       soundManager.play('START');
-      sendCommand('START', { minutes: MODES[mode].minutes, mode });
+      // Preserve any idle "+5 min" extension in the displayed duration.
+      const minutes = timeLeft > 0 ? Math.max(1, Math.round(timeLeft / 60)) : MODES[mode].minutes;
+      sendCommand('START', { minutes, mode });
+  };
+
+  const handleExtendTimer = () => {
+      if (!isFocus) return;
+      sendCommand('EXTEND', {
+          minutes: 5,
+          mode,
+          baseMinutes: MODES[mode].minutes,
+          currentSeconds: timeLeft,
+      });
   };
   
   const handleStop = () => {
@@ -673,6 +685,18 @@ const handleEditCategory = async () => {
         </div>
         <p className="text-gray-400 text-base font-medium text-center">{timerState === TimerState.PAUSED ? 'Timer Paused' : timerState === TimerState.RUNNING ? (isFocus ? 'Stay focused.' : 'Take a breath.') : 'Ready to start?'}</p>
       </div>
+
+      {isFocus && (
+        <div className="flex justify-center w-full z-40 relative mb-4">
+           <button
+              onClick={handleExtendTimer}
+              title="Extend focus timer by 5 minutes"
+              className="px-4 py-2 rounded-lg bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] text-accent-focus text-xs font-semibold transition-colors flex items-center gap-1.5 active:scale-95"
+           >
+              <Plus size={14} /> 5 min
+           </button>
+        </div>
+      )}
 
       <div className="flex justify-center w-full z-40 mt-auto relative">
          <button onClick={timerState === TimerState.IDLE ? handleStart : handleStop} className={`px-10 py-3 rounded-xl font-bold transition-all shadow-lg hover:brightness-110 active:scale-95 flex items-center gap-2 ${timerState === TimerState.IDLE ? MODES[mode].bg + ' text-black' : 'bg-[#2a2d36] text-white border border-[#3f434e] hover:bg-red-500/10 hover:border-red-500/50 hover:text-red-400'}`}>

@@ -2,17 +2,7 @@
 import React, { useMemo } from 'react';
 import { CATEGORY_COLORS, CATEGORY_TEXT_COLORS } from '../constants';
 import { calculateCategoryStats } from '../utils/analytics';
-import { PieChart, Monitor, Coffee, Grid } from 'lucide-react';
-import { CategoryType, TimeBlock, Category } from '../types';
-
-const getIcon = (type: CategoryType) => {
-    switch(type) {
-        case 'focus': return Monitor;
-        case 'meeting': return PieChart;
-        case 'break': return Coffee;
-        default: return Grid;
-    }
-}
+import { TimeBlock, Category } from '../types';
 
 interface CategoryBreakdownProps {
     timeBlocks: TimeBlock[];
@@ -38,24 +28,18 @@ export const CategoryBreakdown: React.FC<CategoryBreakdownProps> = ({ timeBlocks
             <div className="text-gray-500 text-sm text-center py-10">No activity recorded yet.</div>
         ) : (
             stats.map((cat) => {
-                const Icon = getIcon(cat.type);
                 const colorClass = CATEGORY_COLORS[cat.type] || CATEGORY_COLORS['other'];
                 const textClass = CATEGORY_TEXT_COLORS[cat.type] || CATEGORY_TEXT_COLORS['other'];
                 
                 return (
                     <div key={cat.id} className="group">
                         <div className="flex items-center justify-between mb-2">
-                            <div className="flex items-center gap-3">
-                                <div className={`p-2 rounded-lg bg-opacity-10 ${colorClass}`}>
-                                    <Icon size={16} className={textClass} />
+                            <div>
+                                <div className="text-sm font-medium text-white group-hover:text-accent-focus transition-colors">
+                                    {cat.label}
                                 </div>
-                                <div>
-                                    <div className="text-sm font-medium text-white group-hover:text-accent-focus transition-colors">
-                                        {cat.label}
-                                    </div>
-                                    <div className="text-xs text-gray-500">
-                                        {cat.timeSpent}
-                                    </div>
+                                <div className="text-xs text-gray-500">
+                                    {cat.timeSpent}
                                 </div>
                             </div>
                             <span className={`text-sm font-bold ${textClass}`}>

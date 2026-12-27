@@ -180,6 +180,16 @@ function getTodayStr() {
     return local.toISOString().split('T')[0];
 }
 
+function getModeDurationSeconds(mode) {
+    switch (mode) {
+        case 'FOCUS_50': return 50 * 60;
+        case 'FOCUS_25': return 25 * 60;
+        case 'BREAK_10': return 10 * 60;
+        case 'BREAK_5': return 5 * 60;
+        default: return timerState.totalDuration;
+    }
+}
+
 /**
  * Optimized Broadcast
  * @param {boolean} force - If true, sends all data regardless of change detection
@@ -265,12 +275,44 @@ function stopTimer() {
         timerState.lastFocusEndTime = Date.now();
     }
 
+    const baseDuration = getModeDurationSeconds(timerState.mode);
     timerState.status = 'IDLE';
-    // Reset to full duration of current mode
-    timerState.secondsRemaining = timerState.totalDuration;
+    // Reset to the base duration of current mode (extensions are per-session)
+    timerState.totalDuration = baseDuration;
+    timerState.secondsRemaining = baseDuration;
     
     broadcastTimerUpdate(true); // State change often implies full refresh need
     saveUserData(); // Save immediately on stop
+}
+
+function extendTimer(minutes = 5, mode = null, baseMinutes = null, currentSeconds = null) {
+    const extraSeconds = Math.round((Number(minutes) || 5) * 60);
+    if (extraSeconds <= 0) return;
+
+    if (timerState.status === 'IDLE') {
+        // While idle, extend the focus duration currently shown in the React UI.
+        const chosenMode = mode || timerState.mode;
+        if (!chosenMode.includes('FOCUS')) return;
+        timerState.mode = chosenMode;
+        const baseSeconds = baseMinutes
+            ? Math.round(Number(baseMinutes) * 60)
+            : getModeDurationSeconds(chosenMode);
+        const shownSeconds = Number(currentSeconds);
+        const startSeconds = Number.isFinite(shownSeconds) && shownSeconds > 0
+            ? Math.round(shownSeconds)
+            : baseSeconds;
+        timerState.totalDuration = startSeconds;
+        timerState.secondsRemaining = startSeconds;
+    } else if (!timerState.mode.includes('FOCUS')) {
+        // Only active focus sessions can be extended; breaks are excluded.
+        return;
+    }
+
+    timerState.totalDuration += extraSeconds;
+    timerState.secondsRemaining += extraSeconds;
+
+    broadcastTimerUpdate(true);
+    saveUserData();
 }
 
 function startTimer(durationMinutes, mode) {
@@ -301,10 +343,12 @@ function startTimer(durationMinutes, mode) {
 
         if (timerState.secondsRemaining <= 0) {
             // Timer Complete
+            const completedDurationMinutes = timerState.totalDuration / 60;
             clearInterval(timerState.handle);
             timerState.handle = null;
             timerState.status = 'IDLE';
             timerState.secondsRemaining = 0;
+            timerState.totalDuration = getModeDurationSeconds(timerState.mode);
 
             if (timerState.mode.includes('FOCUS')) {
                 timerState.lastFocusEndTime = Date.now();
@@ -317,7 +361,7 @@ function startTimer(durationMinutes, mode) {
             if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send('timer-complete', {
                     mode: timerState.mode,
-                    duration: timerState.totalDuration / 60
+                    duration: completedDurationMinutes
                 });
             }
         } else {
@@ -355,10 +399,12 @@ function resumeTimer() {
             }
 
             if (timerState.secondsRemaining <= 0) {
+                 const completedDurationMinutes = timerState.totalDuration / 60;
                  clearInterval(timerState.handle);
                  timerState.handle = null;
                  timerState.status = 'IDLE';
                  timerState.secondsRemaining = 0;
+                 timerState.totalDuration = getModeDurationSeconds(timerState.mode);
 
                  if (timerState.mode.includes('FOCUS')) {
                     timerState.lastFocusEndTime = Date.now();
@@ -370,7 +416,7 @@ function resumeTimer() {
                  if (mainWindow && !mainWindow.isDestroyed()) {
                     mainWindow.webContents.send('timer-complete', {
                         mode: timerState.mode,
-                        duration: timerState.totalDuration / 60
+                        duration: completedDurationMinutes
                     });
                  }
             } else {
@@ -396,6 +442,16 @@ ipcMain.on('timer-command', (event, cmd) => {
         case 'RESUME':
             resumeTimer();
             break;
+        case 'EXTEND': {
+            const payload = cmd.payload && typeof cmd.payload === 'object' ? cmd.payload : {};
+            extendTimer(
+                payload.minutes ?? 5,
+                payload.mode ?? null,
+                payload.baseMinutes ?? null,
+                payload.currentSeconds ?? null
+            );
+            break;
+        }
         case 'SET_CATEGORY': {
             // Update active category (null/empty = Default / uncategorized)
             const catId = cmd.payload;
