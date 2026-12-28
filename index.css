@@ -32,6 +32,41 @@ input, button, select, textarea {
   background: #3f434e;
 }
 
+/* Thin dark scrollbar for inner panels and dropdowns */
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2d36 transparent;
+}
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #2a2d36;
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #3f434e;
+}
+
+/* Add-category form entrance */
+@keyframes category-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.category-add-form {
+  animation: category-pop-in 180ms ease-out;
+}
+
 /* Utility to hide scrollbar */
 .no-scrollbar::-webkit-scrollbar {
     display: none;

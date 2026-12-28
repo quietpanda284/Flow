@@ -1,10 +1,12 @@
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Play, Pause, Square, ChevronDown, Coffee, Brain, Battery, Plus, Save, RefreshCw, Maximize2, Minimize2, Monitor, Loader2, Zap, X, Check, Edit2, Trash2, AlertTriangle, Volume2, VolumeX } from 'lucide-react';
 import { TimerState, CategoryType, Category, TimeBlock, Client, Project } from '../types';
 import { addCategory, deleteCategory, updateCategory, addTimeBlock } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { soundManager } from '../utils/SoundManager';
+import { Dropdown, DROPDOWN_PANEL_BASE, DROPDOWN_TRIGGER_BASE, DROPDOWN_OPTION_BASE, dropdownPanelStateClass, dropdownOptionClass } from './Dropdown';
 
 type TimerVariant = 'FOCUS_25' | 'FOCUS_50' | 'BREAK_5' | 'BREAK_10';
 
@@ -73,6 +75,16 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const fullScreenRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const dropdownTriggerRef = useRef<HTMLButtonElement>(null);
+  const dropdownPanelRef = useRef<HTMLDivElement>(null);
+  const [dropdownPosition, setDropdownPosition] = useState<{
+    left: number;
+    width: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+    placement: 'down' | 'up';
+  } | null>(null);
 
   const isFocus = mode.startsWith('FOCUS');
   const isTimerActive = timerState !== TimerState.IDLE;
@@ -166,7 +178,10 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   // Dropdown Click Outside Listener
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-        if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        const target = event.target as Node;
+        const insideTrigger = dropdownRef.current?.contains(target);
+        const insidePanel = dropdownPanelRef.current?.contains(target);
+        if (!insideTrigger && !insidePanel) {
             setIsDropdownOpen(false);
             setEditingCategoryId(null); // Reset edit state when closing
         }
@@ -177,6 +192,53 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     }
     return () => {
         document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isDropdownOpen]);
+
+  // The category UI is only visible in focus mode while the timer is idle.
+  useEffect(() => {
+    if (!isFocus || isTimerActive) {
+        setIsDropdownOpen(false);
+        setEditingCategoryId(null);
+    }
+  }, [isFocus, isTimerActive]);
+
+  // Position the portaled dropdown so it is never clipped by the timer card's scroll area.
+  useLayoutEffect(() => {
+    if (!isDropdownOpen) return;
+
+    const GAP = 8;
+    const MAX_DROPDOWN_HEIGHT = 256;
+
+    const updateDropdownPosition = () => {
+        const trigger = dropdownTriggerRef.current;
+        if (!trigger) return;
+
+        const rect = trigger.getBoundingClientRect();
+        const width = Math.min(rect.width, window.innerWidth - 16);
+        const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - width - 8));
+        const spaceBelow = window.innerHeight - rect.bottom - GAP;
+        const spaceAbove = rect.top - GAP;
+        const openUp = spaceBelow < Math.min(MAX_DROPDOWN_HEIGHT, 200) && spaceAbove > spaceBelow;
+        const available = Math.max(0, openUp ? spaceAbove : spaceBelow);
+        const maxHeight = Math.max(120, Math.min(MAX_DROPDOWN_HEIGHT, available));
+
+        setDropdownPosition({
+            left,
+            width,
+            top: openUp ? undefined : rect.bottom + GAP,
+            bottom: openUp ? window.innerHeight - rect.top + GAP : undefined,
+            maxHeight,
+            placement: openUp ? 'up' : 'down',
+        });
+    };
+
+    updateDropdownPosition();
+    window.addEventListener('resize', updateDropdownPosition);
+    window.addEventListener('scroll', updateDropdownPosition, true);
+    return () => {
+        window.removeEventListener('resize', updateDropdownPosition);
+        window.removeEventListener('scroll', updateDropdownPosition, true);
     };
   }, [isDropdownOpen]);
 
@@ -367,8 +429,64 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       // Optimistic update
       setActiveCategory(cat);
       setIsDropdownOpen(false);
+      setEditingCategoryId(null);
       // Send Truth to Electron (null = Default / uncategorized)
       sendCommand('SET_CATEGORY', cat?.id ?? null);
+      dropdownTriggerRef.current?.focus();
+  };
+
+  const focusCategoryOption = (mode: 'selected' | 'first' | 'last' = 'selected') => {
+      const panel = dropdownPanelRef.current;
+      if (!panel) return;
+      const options = Array.from(panel.querySelectorAll<HTMLButtonElement>('[data-category-option]'));
+      if (!options.length) return;
+      const selected = options.find(option => option.getAttribute('aria-selected') === 'true');
+      const target = mode === 'first'
+          ? options[0]
+          : mode === 'last'
+              ? options[options.length - 1]
+              : selected ?? options[0];
+      target?.focus();
+  };
+
+  const handleCategoryTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (!isDropdownOpen) setIsDropdownOpen(true);
+          requestAnimationFrame(() => focusCategoryOption('selected'));
+      } else if (event.key === 'Escape' && isDropdownOpen) {
+          event.preventDefault();
+          setIsDropdownOpen(false);
+          setEditingCategoryId(null);
+      }
+  };
+
+  const handleCategoryPanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          if (editingCategoryId) {
+              setEditingCategoryId(null);
+              return;
+          }
+          setIsDropdownOpen(false);
+          dropdownTriggerRef.current?.focus();
+          return;
+      }
+
+      if (event.target instanceof HTMLInputElement) return;
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+
+      const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-category-option]'));
+      if (!options.length) return;
+      event.preventDefault();
+      const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement);
+      let nextIndex: number;
+      if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = options.length - 1;
+      else if (event.key === 'ArrowDown') nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % options.length;
+      else nextIndex = currentIndex < 0 ? options.length - 1 : (currentIndex - 1 + options.length) % options.length;
+      options[nextIndex]?.focus();
   };
 
   const handleSelectClient = (clientId: string) => {
@@ -417,6 +535,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
             setIsAddingCategory(false);
             // Re-open dropdown to show new category
             setIsDropdownOpen(true);
+            requestAnimationFrame(() => dropdownTriggerRef.current?.focus());
         } catch (e) { console.error(e); }
     }
   };
@@ -473,6 +592,12 @@ const handleEditCategory = async () => {
 
               setEditingCategoryId(null);
               setEditingName('');
+              requestAnimationFrame(() => {
+                  const option = dropdownPanelRef.current?.querySelector<HTMLButtonElement>(
+                      `[data-category-id="${editingCategoryId}"]`
+                  );
+                  (option ?? dropdownTriggerRef.current)?.focus();
+              });
               
               if (onCategoryChange) onCategoryChange();
           } catch(e) { console.error(e); }
@@ -480,6 +605,7 @@ const handleEditCategory = async () => {
   };
 
   const CurrentIcon = MODES[mode].icon;
+  const isCategoryMenuOpen = isDropdownOpen && isFocus && !isTimerActive;
 
   const handleToggleWidget = () => {
       if ((window as any).electron) (window as any).electron.send('toggle-widget');
@@ -519,127 +645,202 @@ const handleEditCategory = async () => {
         </button>
       </div>
 
-      {/* --- FIX 2: ADD CATEGORY UI --- */}
+      {/* --- ADD CATEGORY UI --- */}
       <div className={`relative mb-4 z-30 transition-all duration-300 ${isFocus && !isTimerActive ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4 pointer-events-none h-0 mb-0'}`}>
-        <label className={`text-xs text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Current Category</label>
+        <span id="category-label" className={`text-xs text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Current Category</span>
             
             {/* TOGGLE BETWEEN SELECT MODE AND ADD MODE */}
             {!isAddingCategory ? (
                 <div className="flex gap-2 max-w-sm mx-auto">
                     <div className="relative flex-1" ref={dropdownRef}>
                         <button 
+                            ref={dropdownTriggerRef}
+                            id="category-trigger"
+                            type="button"
                             onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                            onKeyDown={handleCategoryTriggerKeyDown}
                             disabled={isTimerActive}
-                            className={`w-full bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] rounded-lg p-3 flex justify-between items-center text-white transition-colors group disabled:opacity-70 ${isTimerActive ? 'cursor-not-allowed opacity-50' : ''}`}
+                            aria-haspopup="listbox"
+                            aria-expanded={isCategoryMenuOpen}
+                            aria-controls="category-dropdown"
+                            aria-labelledby="category-label category-trigger-value"
+                            className={`w-full ${DROPDOWN_TRIGGER_BASE} p-3 font-medium group ${isTimerActive ? 'cursor-not-allowed opacity-50' : ''}`}
                         >
                              <>
-                                <span className={`font-medium truncate ${activeCategory ? '' : 'text-gray-400'}`}>
+                                <span id="category-trigger-value" className={`font-medium truncate ${activeCategory ? '' : 'text-gray-400'}`}>
                                     {activeCategory ? activeCategory.name : 'Default'}
                                 </span>
-                                <ChevronDown size={16} className={`text-gray-400 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
+                                <ChevronDown size={16} aria-hidden="true" className={`text-gray-400 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
                              </>
                         </button>
-                        {isDropdownOpen && !isTimerActive && (
-                            <div className="absolute top-full left-0 right-0 mt-2 bg-[#1a1d24] border border-[#3f434e] rounded-xl shadow-xl overflow-hidden z-50">
-                                <div className="max-h-48 overflow-y-auto custom-scrollbar">
+                        {createPortal(
+                            <div
+                                ref={dropdownPanelRef}
+                                id="category-dropdown"
+                                role="listbox"
+                                aria-labelledby="category-label"
+                                aria-hidden={!isCategoryMenuOpen}
+                                inert={isCategoryMenuOpen ? undefined : true}
+                                onKeyDown={handleCategoryPanelKeyDown}
+                                style={{
+                                    left: dropdownPosition?.left ?? 0,
+                                    top: dropdownPosition?.top,
+                                    bottom: dropdownPosition?.bottom,
+                                    width: dropdownPosition?.width,
+                                    maxHeight: dropdownPosition?.maxHeight ?? 256,
+                                    transformOrigin: dropdownPosition?.placement === 'up' ? 'bottom' : 'top',
+                                    visibility: dropdownPosition ? undefined : 'hidden',
+                                }}
+                                className={`${DROPDOWN_PANEL_BASE} ${dropdownPanelStateClass(isCategoryMenuOpen)}`}
+                            >
+                                <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar">
                                     <div className="border-b border-[#2a2d36] last:border-0">
                                         <button
+                                            type="button"
+                                            role="option"
+                                            aria-selected={!activeCategory}
+                                            data-category-option
                                             onClick={() => handleSelectCategory(null)}
-                                            className="w-full flex items-center justify-between p-3 text-sm text-gray-200 hover:bg-[#2a2d36] transition-colors text-left"
+                                            className={dropdownOptionClass(!activeCategory)}
                                         >
                                             <span className="truncate">Default</span>
-                                            {!activeCategory && <Check size={14} className="text-accent-focus shrink-0" />}
+                                            {!activeCategory && <Check size={14} aria-hidden="true" className="text-accent-focus shrink-0" />}
                                         </button>
                                     </div>
-                                    {categories.map(cat => (
+                                    {categories.map(cat => {
+                                        const isActive = activeCategory?.id === cat.id;
+                                        return (
                                         <div key={cat.id} className="group border-b border-[#2a2d36] last:border-0">
                                             {editingCategoryId === cat.id ? (
                                                 <div className="flex items-center p-2 gap-2 bg-[#2a2d36]">
                                                     <input 
-                                                        className="flex-1 bg-[#1a1d24] border border-[#3f434e] rounded px-2 py-1 text-sm text-white focus:outline-none focus:border-accent-focus"
+                                                        aria-label={`Rename ${cat.name}`}
+                                                        className="flex-1 bg-[#1a1d24] border border-[#3f434e] rounded px-2 py-1 text-sm text-white focus:outline-none focus:border-accent-focus focus:ring-1 focus:ring-accent-focus/50"
                                                         value={editingName}
                                                         onChange={(e) => setEditingName(e.target.value)}
                                                         autoFocus
                                                         onKeyDown={(e) => {
-                                                            if (e.key === 'Enter') handleEditCategory();
-                                                            if (e.key === 'Escape') setEditingCategoryId(null);
+                                                            if (e.key === 'Enter') {
+                                                                e.preventDefault();
+                                                                handleEditCategory();
+                                                            }
+                                                            if (e.key === 'Escape') {
+                                                                e.stopPropagation();
+                                                                setEditingCategoryId(null);
+                                                            }
                                                         }}
                                                         onClick={(e) => e.stopPropagation()}
                                                     />
-                                                    <button onClick={(e) => { e.stopPropagation(); handleEditCategory(); }} className="p-1 text-accent-focus hover:bg-white/5 rounded"><Check size={14}/></button>
-                                                    <button onClick={(e) => { e.stopPropagation(); setEditingCategoryId(null); }} className="p-1 text-gray-400 hover:text-white hover:bg-white/5 rounded"><X size={14}/></button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => { e.stopPropagation(); handleEditCategory(); }}
+                                                        aria-label={`Save new name for ${cat.name}`}
+                                                        className="p-1 text-accent-focus hover:bg-white/5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus/60"
+                                                    >
+                                                        <Check size={14} aria-hidden="true" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => { e.stopPropagation(); setEditingCategoryId(null); }}
+                                                        aria-label="Cancel renaming category"
+                                                        className="p-1 text-gray-400 hover:text-white hover:bg-white/5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus/60"
+                                                    >
+                                                        <X size={14} aria-hidden="true" />
+                                                    </button>
                                                 </div>
                                             ) : (
-                                                <div className="flex items-center justify-between w-full hover:bg-[#2a2d36] transition-colors">
-                                                    <button onClick={() => handleSelectCategory(cat)} className="flex-1 text-left p-3 text-sm text-gray-200 truncate">
-                                                        {cat.name}
+                                                <div className={`flex items-center justify-between w-full transition-colors ${isActive ? 'bg-accent-focus/10' : 'hover:bg-[#2a2d36]'}`}>
+                                                    <button
+                                                        type="button"
+                                                        role="option"
+                                                        aria-selected={isActive}
+                                                        data-category-option
+                                                        data-category-id={cat.id}
+                                                        onClick={() => handleSelectCategory(cat)}
+                                                        className={`flex-1 ${DROPDOWN_OPTION_BASE} ${isActive ? 'text-accent-focus' : 'text-gray-200'}`}
+                                                    >
+                                                        <span className="truncate">{cat.name}</span>
+                                                        {isActive && <Check size={14} aria-hidden="true" className="text-accent-focus shrink-0" />}
                                                     </button>
                                                     {!user?.isGuest && (
-                                                        <div className="flex items-center gap-1 pr-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                        <div className="flex items-center gap-1 pr-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity [@media(hover:none)]:opacity-100">
                                                             <button 
+                                                                type="button"
                                                                 onClick={(e) => { 
                                                                     e.stopPropagation(); 
                                                                     setEditingCategoryId(cat.id); 
                                                                     setEditingName(cat.name); 
                                                                 }} 
-                                                                className="p-1.5 text-gray-500 hover:text-white rounded-md hover:bg-white/10 transition-colors"
+                                                                className="p-1.5 text-gray-500 hover:text-white rounded-md hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus/60 focus-visible:text-white"
                                                                 title="Rename"
+                                                                aria-label={`Rename ${cat.name}`}
                                                             >
-                                                                <Edit2 size={12} />
+                                                                <Edit2 size={12} aria-hidden="true" />
                                                             </button>
                                                             <button 
+                                                                type="button"
                                                                 onClick={(e) => { 
                                                                     e.stopPropagation(); 
                                                                     handleDeleteCategory(cat.id); 
                                                                 }} 
-                                                                className="p-1.5 text-gray-500 hover:text-red-400 rounded-md hover:bg-red-500/10 transition-colors"
+                                                                className="p-1.5 text-gray-500 hover:text-red-400 rounded-md hover:bg-red-500/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus/60"
                                                                 title="Delete"
+                                                                aria-label={`Delete ${cat.name}`}
                                                             >
-                                                                <Trash2 size={12} />
+                                                                <Trash2 size={12} aria-hidden="true" />
                                                             </button>
                                                         </div>
                                                     )}
                                                 </div>
                                             )}
                                         </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
-                            </div>
+                            </div>,
+                            document.body
                         )}
                     </div>
                     
                     <button 
+                        type="button"
                         onClick={() => { setIsAddingCategory(true); setIsDropdownOpen(false); setNewCategoryTitle(''); setNewCategoryType('focus'); }}
                         disabled={isTimerActive}
-                        className={`bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] rounded-lg px-3 flex items-center justify-center text-gray-400 hover:text-accent-focus transition-colors ${isTimerActive ? 'cursor-not-allowed opacity-50' : ''}`}
+                        aria-label="Add new category"
+                        className={`bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] rounded-lg px-3 flex items-center justify-center text-gray-400 hover:text-accent-focus transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus/60 ${isTimerActive ? 'cursor-not-allowed opacity-50' : ''}`}
                         title="Add new category"
                     >
-                        <Plus size={20} />
+                        <Plus size={20} aria-hidden="true" />
                     </button>
                 </div>
             ) : (
                 /* ADD NEW CATEGORY FORM */
-                <div className="flex gap-2 max-w-sm mx-auto animate-in fade-in zoom-in-95 duration-200">
+                <div className="category-add-form flex gap-2 max-w-sm mx-auto">
                     <input 
                         type="text" 
+                        aria-label="New category name"
                         value={newCategoryTitle}
                         onChange={(e) => setNewCategoryTitle(e.target.value)}
                         placeholder="New category name..."
-                        className="flex-1 bg-[#1a1d24] border border-[#3f434e] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent-focus transition-colors placeholder:text-gray-600"
+                        className="flex-1 bg-[#1a1d24] border border-[#3f434e] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent-focus focus:ring-1 focus:ring-accent-focus/50 transition-colors placeholder:text-gray-600"
                         autoFocus
                         onKeyDown={(e) => e.key === 'Enter' && handleAddCategory()}
                     />
                     <button 
+                        type="button"
                         onClick={handleAddCategory}
-                        className="bg-accent-focus/10 border border-accent-focus/30 text-accent-focus hover:bg-accent-focus/20 rounded-lg px-3 flex items-center justify-center transition-colors"
+                        aria-label="Create category"
+                        className="bg-accent-focus/10 border border-accent-focus/30 text-accent-focus hover:bg-accent-focus/20 rounded-lg px-3 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus/60"
                     >
-                        <Check size={18} />
+                        <Check size={18} aria-hidden="true" />
                     </button>
                     <button 
+                        type="button"
                         onClick={() => setIsAddingCategory(false)}
-                        className="bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 rounded-lg px-3 flex items-center justify-center transition-colors"
+                        aria-label="Cancel adding category"
+                        className="bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 rounded-lg px-3 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-focus/60"
                     >
-                        <X size={18} />
+                        <X size={18} aria-hidden="true" />
                     </button>
                 </div>
             )}
@@ -649,32 +850,34 @@ const handleEditCategory = async () => {
       <div className={`relative mb-8 z-20 transition-all duration-300 ${isFocus && !isTimerActive ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4 pointer-events-none h-0 mb-0'}`}>
         <div className="grid grid-cols-2 gap-2 max-w-sm mx-auto">
             <div>
-                <label className={`text-[10px] text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Client (optional)</label>
-                <select
+                <label id="focus-client-label" className={`text-[10px] text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Client (optional)</label>
+                <Dropdown
                     value={activeClient?.id ?? ''}
-                    onChange={(e) => handleSelectClient(e.target.value)}
+                    onChange={handleSelectClient}
+                    options={[
+                        { value: '', label: 'No client' },
+                        ...activeClients.map(client => ({ value: client.id, label: client.name })),
+                    ]}
                     disabled={isTimerActive}
-                    className="w-full bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-accent-focus transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                    <option value="">No client</option>
-                    {activeClients.map(client => (
-                        <option key={client.id} value={client.id}>{client.name}</option>
-                    ))}
-                </select>
+                    placeholder="No client"
+                    labelledBy="focus-client-label"
+                    triggerClassName="p-2.5 text-sm"
+                />
             </div>
             <div>
-                <label className={`text-[10px] text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Project (optional)</label>
-                <select
+                <label id="focus-project-label" className={`text-[10px] text-gray-500 mb-1 block uppercase tracking-wider text-center ${isTimerActive ? 'opacity-50' : ''}`}>Project (optional)</label>
+                <Dropdown
                     value={activeProject?.id ?? ''}
-                    onChange={(e) => handleSelectProject(e.target.value)}
+                    onChange={handleSelectProject}
+                    options={[
+                        { value: '', label: 'No project' },
+                        ...selectableProjects.map(project => ({ value: project.id, label: project.name })),
+                    ]}
                     disabled={isTimerActive}
-                    className="w-full bg-[#2a2d36] hover:bg-[#323640] border border-[#3f434e] rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-accent-focus transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                    <option value="">No project</option>
-                    {selectableProjects.map(project => (
-                        <option key={project.id} value={project.id}>{project.name}</option>
-                    ))}
-                </select>
+                    placeholder="No project"
+                    labelledBy="focus-project-label"
+                    triggerClassName="p-2.5 text-sm"
+                />
             </div>
         </div>
       </div>

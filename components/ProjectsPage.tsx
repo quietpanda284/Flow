@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { FolderKanban, Plus, Edit2, Trash2, Check, X } from 'lucide-react';
 import { Client, Project } from '../types';
+import { Dropdown } from './Dropdown';
 
 interface ProjectsPageProps {
     projects: Project[];
@@ -9,8 +10,6 @@ interface ProjectsPageProps {
     onUpdate: (id: string, name: string, clientId: string | null) => Promise<void>;
     onDelete: (id: string) => Promise<void>;
 }
-
-const selectClass = 'w-full bg-[#1a1d24] border border-[#3f434e] rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-accent-focus';
 
 export const ProjectsPage: React.FC<ProjectsPageProps> = ({ projects, clients, onAdd, onUpdate, onDelete }) => {
     const [newName, setNewName] = useState('');
@@ -25,6 +24,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ projects, clients, o
     const activeClients = useMemo(() => clients.filter(c => !c.isDeleted), [clients]);
     const activeProjects = useMemo(() => projects.filter(p => !p.isDeleted), [projects]);
     const clientNames = useMemo(() => new Map(clients.map(c => [c.id, c.name])), [clients]);
+    const clientOptions = useMemo(() => [
+        { value: '', label: 'No client' },
+        ...activeClients.map(c => ({ value: c.id, label: c.name })),
+    ], [activeClients]);
 
     const run = async (fn: () => Promise<void>) => {
         setError(null);
@@ -89,17 +92,16 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ projects, clients, o
                         placeholder="New project name..."
                         className="flex-1 bg-[#0f1117] border border-[#2a2d36] rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-accent-focus transition-colors placeholder:text-gray-600"
                     />
-                    <select
+                    <Dropdown
+                        className="w-full sm:w-48 shrink-0"
                         value={newClientId}
-                        onChange={(e) => setNewClientId(e.target.value)}
-                        className="sm:w-48 bg-[#0f1117] border border-[#2a2d36] rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-accent-focus"
+                        onChange={setNewClientId}
+                        options={clientOptions}
+                        ariaLabel="Client (optional)"
                         title="Client (optional)"
-                    >
-                        <option value="">No client</option>
-                        {activeClients.map(c => (
-                            <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
-                    </select>
+                        placeholder="No client"
+                        triggerClassName="px-3 py-2.5 text-sm"
+                    />
                     <button
                         onClick={handleAdd}
                         disabled={busy || !newName.trim()}
@@ -138,17 +140,16 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({ projects, clients, o
                                             }}
                                             className="flex-1 bg-[#1a1d24] border border-[#3f434e] rounded px-2 py-1.5 text-sm text-white focus:outline-none focus:border-accent-focus"
                                         />
-                                        <select
+                                        <Dropdown
+                                            className="w-32 sm:w-44 shrink-0"
                                             value={editingClientId}
-                                            onChange={(e) => setEditingClientId(e.target.value)}
-                                            className={`${selectClass} sm:w-44`}
+                                            onChange={setEditingClientId}
+                                            options={clientOptions}
+                                            ariaLabel="Client (optional)"
                                             title="Client (optional)"
-                                        >
-                                            <option value="">No client</option>
-                                            {activeClients.map(c => (
-                                                <option key={c.id} value={c.id}>{c.name}</option>
-                                            ))}
-                                        </select>
+                                            placeholder="No client"
+                                            triggerClassName="px-2.5 py-1.5 text-sm"
+                                        />
                                         <button onClick={handleSaveEdit} disabled={busy} className="p-1.5 text-accent-focus hover:bg-white/5 rounded shrink-0" title="Save">
                                             <Check size={16} />
                                         </button>

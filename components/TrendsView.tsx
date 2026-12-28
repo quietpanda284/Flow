@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Client, Project, TimeBlock } from '../types';
 import { BlockFilters, getActualBlocks } from '../services/api';
 import { Heatmap } from './Heatmap';
+import { Dropdown } from './Dropdown';
 import { calculateScheduleMetrics, formatDuration, getPeakProductiveHour, getTotalProductiveMinutes } from '../utils/analytics';
 
 interface TrendsViewProps {
@@ -71,8 +72,6 @@ const BreakdownCard: React.FC<{ title: string; rows: BreakdownRow[]; emptyLabel:
         )}
     </div>
 );
-
-const selectClass = 'bg-[#0f1117] border border-[#2a2d36] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent-focus transition-colors';
 
 export const TrendsView: React.FC<TrendsViewProps> = ({
     clients,
@@ -151,6 +150,18 @@ export const TrendsView: React.FC<TrendsViewProps> = ({
         return calculateScheduleMetrics(planned, actual).adherenceRate;
     }, [plannedBlocks, currentActualBlocks, clientFilter, projectFilter]);
 
+    const clientFilterOptions = useMemo(() => [
+        { value: 'all', label: 'All clients' },
+        { value: 'none', label: 'No client' },
+        ...clients.map(c => ({ value: c.id, label: `${c.name}${c.isDeleted ? ' (deleted)' : ''}` })),
+    ], [clients]);
+
+    const projectFilterOptions = useMemo(() => [
+        { value: 'all', label: 'All projects' },
+        { value: 'none', label: 'No project' },
+        ...projects.map(p => ({ value: p.id, label: `${p.name}${p.isDeleted ? ' (deleted)' : ''}` })),
+    ], [projects]);
+
     const projectNames = useMemo(() => new Map(projects.map(p => [p.id, p.name])), [projects]);
     const clientNames = useMemo(() => new Map(clients.map(c => [c.id, c.name])), [clients]);
     const projectRows = useMemo(() => buildBreakdown(filteredBlocks, 'projectId', projectNames, 'No project'), [filteredBlocks, projectNames]);
@@ -166,30 +177,22 @@ export const TrendsView: React.FC<TrendsViewProps> = ({
             {/* Filters */}
             <div className="bg-card border border-border rounded-xl p-4 flex flex-wrap items-center gap-3">
                 <span className="text-xs uppercase tracking-wider font-bold text-gray-500 mr-1">Filters</span>
-                <select
+                <Dropdown
+                    className="w-full sm:w-44"
                     value={clientFilter}
-                    onChange={(e) => setClientFilter(e.target.value)}
-                    className={selectClass}
-                    aria-label="Filter by client"
-                >
-                    <option value="all">All clients</option>
-                    <option value="none">No client</option>
-                    {clients.map(c => (
-                        <option key={c.id} value={c.id}>{c.name}{c.isDeleted ? ' (deleted)' : ''}</option>
-                    ))}
-                </select>
-                <select
+                    onChange={setClientFilter}
+                    options={clientFilterOptions}
+                    ariaLabel="Filter by client"
+                    triggerClassName="px-3 py-2 text-sm"
+                />
+                <Dropdown
+                    className="w-full sm:w-44"
                     value={projectFilter}
-                    onChange={(e) => setProjectFilter(e.target.value)}
-                    className={selectClass}
-                    aria-label="Filter by project"
-                >
-                    <option value="all">All projects</option>
-                    <option value="none">No project</option>
-                    {projects.map(p => (
-                        <option key={p.id} value={p.id}>{p.name}{p.isDeleted ? ' (deleted)' : ''}</option>
-                    ))}
-                </select>
+                    onChange={setProjectFilter}
+                    options={projectFilterOptions}
+                    ariaLabel="Filter by project"
+                    triggerClassName="px-3 py-2 text-sm"
+                />
                 {hasFilters && (
                     <button
                         onClick={() => { setClientFilter('all'); setProjectFilter('all'); }}
