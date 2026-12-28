@@ -7,8 +7,8 @@
     "dev": "concurrently -k \"npm run server\" \"npm run client\" \"npm run electron\"",
     "dev:web": "concurrently -k \"npm run server\" \"npm run client\"",
     "client": "vite",
-    "server": "tsx --watch server/index.ts",
-    "electron": "wait-on tcp:3000 && cross-env NODE_ENV=development electron .",
+    "server": "tsx watch --exclude \"database.sqlite*\" --exclude \"logs/**\" server/index.ts",
+    "electron": "wait-on tcp:3000 http-get://127.0.0.1:3006/api/health && cross-env NODE_ENV=development electron .",
     "build": "tsc && vite build"
   },
   "dependencies": {

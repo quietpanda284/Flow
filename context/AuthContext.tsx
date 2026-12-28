@@ -18,24 +18,45 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const AUTH_CHECK_RETRIES = 5;
+const AUTH_RETRY_DELAY_MS = 400;
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Check session on mount
+  // Check session on mount. Retry transient failures (e.g. the API server still
+  // starting up) instead of mistaking them for a logged-out session.
   useEffect(() => {
+    let cancelled = false;
+
     const initAuth = async () => {
-      try {
-        const userData = await checkAuthStatus();
-        setUser(userData);
-      } catch (error) {
-        // If 401 or network error, assume not logged in
-        setUser(null);
-      } finally {
-        setIsLoading(false);
+      for (let attempt = 0; attempt < AUTH_CHECK_RETRIES; attempt++) {
+        try {
+          const userData = await checkAuthStatus();
+          if (!cancelled) setUser(userData);
+          break;
+        } catch (error: any) {
+          if (error?.message === 'UNAUTHORIZED') {
+            if (!cancelled) setUser(null);
+            break;
+          }
+          if (attempt === AUTH_CHECK_RETRIES - 1) {
+            if (!cancelled) setUser(null);
+          } else {
+            await wait(AUTH_RETRY_DELAY_MS * (attempt + 1));
+          }
+        }
       }
+      if (!cancelled) setIsLoading(false);
     };
+
     initAuth();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const login = async (username: string, password: string) => {
