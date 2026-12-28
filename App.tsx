@@ -340,13 +340,19 @@ export default function App() {
 
       <Sidebar activePage={currentPage} onNavigate={setCurrentPage} isDevMode={isDevMode} />
       
-      <main className="pl-20 pr-8 py-8 min-h-screen max-w-[1600px] mx-auto relative pt-16">
+      <main
+        className={
+          currentPage === 'Trends'
+            ? 'relative flex h-screen flex-col overflow-hidden pt-9 pb-4 pl-[4.75rem] pr-4'
+            : 'pl-20 pr-8 py-8 min-h-screen max-w-[1600px] mx-auto relative pt-16'
+        }
+      >
         
-        <header className="flex justify-between items-center mb-8">
+        <header className="flex shrink-0 justify-between items-center mb-8">
             <div>
                 <h1 className="text-3xl font-display font-bold text-white tracking-wide">
                     {currentPage === 'Home' ? 'Mission Control' : 
-                     currentPage === 'Trends' ? 'Productivity Trends' : 
+                     currentPage === 'Trends' ? 'Productivity' : 
                      currentPage === 'Plan' ? 'Daily Planning' : 
                      currentPage === 'Projects' ? 'Projects' :
                      currentPage === 'Clients' ? 'Clients' :
@@ -465,10 +471,7 @@ export default function App() {
 
         {currentPage === 'Trends' && (
             <TrendsView
-                clients={clients}
-                projects={projects}
                 currentActualBlocks={actualBlocks}
-                plannedBlocks={plannedBlocks}
                 guestBlocks={actualBlocks}
                 isGuest={!!user.isGuest}
             />
