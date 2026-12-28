@@ -79,7 +79,7 @@ Everything the user sees. Built with React 19, TypeScript, Tailwind CSS, and `lu
 | Account page | Change password form, delete-account flow with confirmation, and sign-out button; guests see an "Exit Guest Mode" panel instead. | `components/AccountPage.tsx` |
 | Connection warning | Toast shown when the backend cannot be reached. | `components/ConnectionWarning.tsx` |
 | Legacy horizontal timeline | Older demo timeline component; no longer imported by `App.tsx` (kept for reference). | `components/Timeline.tsx` |
-| Mini widget UI | Standalone HTML/CSS/JS page loaded in the Electron widget window. Shows the current timer ring, time, focus metrics, a category list, and a dropdown menu that sends start/stop/timer commands over IPC. | `electron/widget.html` |
+| Mini widget UI | Standalone HTML/CSS/JS page loaded in the Electron widget window. Shows the current timer ring, time, status and daily focus metrics, a draggable body with a clickable menu button, a category list, and a dropdown menu that sends start/stop/timer commands over IPC. | `electron/widget.html` |
 
 ### Static assets, styling & build config
 

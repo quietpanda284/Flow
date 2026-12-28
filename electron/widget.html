@@ -30,8 +30,8 @@
             border: 1px solid #2a2d36;
             display: inline-flex; 
             align-items: center;
-            min-width: 320px;
-            padding: 0 12px;
+            min-width: 280px;
+            padding: 0 10px;
             height: 50px; 
             flex-shrink: 0;
             -webkit-app-region: drag; /* Allows dragging via edges/padding */
@@ -58,8 +58,8 @@
             opacity: 1;
             transition: opacity 0.2s ease-in 2s;
             
-            /* CRITICAL FIX: Restores mouse events so Hover works */
-            -webkit-app-region: no-drag; 
+            /* Whole widget body is draggable */
+            -webkit-app-region: drag;
         }
 
         .container.hide-mode .content-wrapper {
@@ -72,7 +72,7 @@
             display: flex;
             align-items: center;
             gap: 10px;
-            margin-right: 16px;
+            margin-right: 12px;
         }
 
         .ring-container {
@@ -102,10 +102,10 @@
         .metrics {
             display: flex;
             align-items: center;
-            gap: 14px;
+            gap: 12px;
             flex: 1;
             border-left: 1px solid #2a2d36;
-            padding-left: 14px;
+            padding-left: 12px;
             overflow: hidden; 
         }
 
@@ -347,10 +347,6 @@
                     <span class="metric-value" id="dailyFocusText">0m</span>
                     <span class="metric-label">Daily Focus</span>
                 </div>
-                <div class="metric-item">
-                    <span class="metric-value" id="currentCategory">None</span>
-                    <span class="metric-label">Category</span>
-                </div>
             </div>
         </div>
 
@@ -433,8 +429,6 @@
             // If activeCategory was included in payload, update it.
             // Main process only sends activeCategory if changed, or on force update.
             if (activeCategory !== undefined) {
-                const catName = activeCategory ? activeCategory.name : 'None';
-                document.getElementById('currentCategory').innerText = catName;
                 activeCategoryId = activeCategory ? activeCategory.id : '';
                 
                 // If menu is open, we might want to update highlighting
