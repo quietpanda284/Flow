@@ -1,7 +1,6 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Sidebar } from './components/Sidebar';
-import { MetricsBar } from './components/MetricsBar';
 import { CategoryBreakdown } from './components/CategoryBreakdown';
 import { FocusTimer } from './components/FocusTimer';
 import { VerticalTimeline } from './components/VerticalTimeline';
@@ -22,7 +21,6 @@ import {
     getClients, getProjects, addClient, updateClient, deleteClient,
     addProject, updateProject, deleteProject
 } from './services/api';
-import { calculateScheduleMetrics } from './utils/analytics';
 import { MASTER_CATEGORIES } from './constants';
 import { Loader2 } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
@@ -152,8 +150,6 @@ export default function App() {
       }, 30000); 
       return () => clearInterval(intervalId);
   }, [user, currentDateStr, viewMode]);
-
-  const { missedMinutes, unplannedMinutes, adherenceRate, totalPlannedMinutes, totalActualMinutes } = useMemo(() => calculateScheduleMetrics(plannedBlocks, actualBlocks), [plannedBlocks, actualBlocks]);
 
   const timelineActualBlocks = useMemo(() => {
       if (!liveSessionBlock) return actualBlocks;
@@ -384,15 +380,6 @@ export default function App() {
 
         {currentPage === 'Home' && (
             <>
-                {viewMode === 'day' && (
-                    <MetricsBar 
-                        plannedMinutes={totalPlannedMinutes} 
-                        actualMinutes={totalActualMinutes}
-                        missedMinutes={missedMinutes}
-                        unplannedMinutes={unplannedMinutes}
-                        adherenceRate={adherenceRate}
-                    />
-                )}
                 <DateController 
                     currentDate={currentDate} 
                     onDateChange={setCurrentDate} 
