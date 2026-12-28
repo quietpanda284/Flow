@@ -35,6 +35,7 @@ export interface TimeBlock {
   projectId?: string | null; // Optional project attached to the session
   description?: string;
   isPlanned?: boolean; // New field for DB differentiation
+  isLive?: boolean; // Client-side marker for the running timer session (never persisted)
 }
 
 // View Model for the UI

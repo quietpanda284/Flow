@@ -47,6 +47,7 @@ export default function App() {
   const [viewMode, setViewMode] = useState<'day' | 'week'>('day');
 
   const [actualBlocks, setActualBlocks] = useState<TimeBlock[]>([]);
+  const [liveSessionBlock, setLiveSessionBlock] = useState<TimeBlock | null>(null);
   const [plannedBlocks, setPlannedBlocks] = useState<TimeBlock[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
@@ -153,6 +154,24 @@ export default function App() {
   }, [user, currentDateStr, viewMode]);
 
   const { missedMinutes, unplannedMinutes, adherenceRate, totalPlannedMinutes, totalActualMinutes } = useMemo(() => calculateScheduleMetrics(plannedBlocks, actualBlocks), [plannedBlocks, actualBlocks]);
+
+  const timelineActualBlocks = useMemo(() => {
+      if (!liveSessionBlock) return actualBlocks;
+      const liveDate = liveSessionBlock.date;
+      if (viewMode === 'day') {
+          if (liveDate && liveDate !== currentDateStr) return actualBlocks;
+      } else if (liveDate) {
+          const day = currentDate.getDay();
+          const diff = currentDate.getDate() - day + (day === 0 ? -6 : 1);
+          const monday = new Date(currentDate);
+          monday.setDate(diff);
+          const sunday = new Date(monday);
+          sunday.setDate(monday.getDate() + 6);
+          if (liveDate < toDateStr(monday) || liveDate > toDateStr(sunday)) return actualBlocks;
+      }
+      if (actualBlocks.some(block => block.id === liveSessionBlock.id)) return actualBlocks;
+      return [...actualBlocks, liveSessionBlock];
+  }, [actualBlocks, liveSessionBlock, currentDateStr, currentDate, viewMode]);
 
   // --- CLIENT / PROJECT CRUD (API for accounts, in-memory for guests) ---
 
@@ -289,10 +308,13 @@ export default function App() {
   };
 
   const handleTimerComplete = (newBlock?: TimeBlock) => {
-      if (user?.isGuest && newBlock) {
-          setActualBlocks(prev => [...prev, newBlock]);
-      } else {
-         fetchData(true); 
+      if (newBlock) {
+          setActualBlocks(prev => (
+              prev.some(block => block.id === newBlock.id) ? prev : [...prev, newBlock]
+          ));
+      }
+      if (!user?.isGuest) {
+          fetchData(true);
       }
   };
 
@@ -375,7 +397,7 @@ export default function App() {
                     <div className="lg:col-span-2 h-[600px]">
                         {viewMode === 'week' ? (
                             <WeeklyView 
-                                blocks={actualBlocks} 
+                                blocks={timelineActualBlocks} 
                                 currentDate={currentDate} 
                                 categories={categories} 
                                 clients={clients}
@@ -384,7 +406,7 @@ export default function App() {
                         ) : (
                             <VerticalTimeline 
                                 plannedBlocks={plannedBlocks} 
-                                actualBlocks={actualBlocks}
+                                actualBlocks={timelineActualBlocks}
                                 categories={categories}
                                 clients={clients}
                                 projects={projects}
@@ -477,6 +499,7 @@ export default function App() {
                 <div className="w-full max-w-3xl h-full">
                     <FocusTimer 
                         onTimerComplete={handleTimerComplete} 
+                        onLiveSessionChange={setLiveSessionBlock}
                         isDevMode={isDevMode} 
                         categories={categories} 
                         clients={clients}

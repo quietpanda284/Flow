@@ -17,6 +17,75 @@ const MODES: Record<TimerVariant, { label: string; minutes: number; color: strin
   BREAK_10: { label: 'Long Break', minutes: 10, color: 'text-accent-break', bg: 'bg-accent-break', icon: Battery },
 };
 
+const formatLocalDate = (date: Date) => {
+    const offset = date.getTimezoneOffset();
+    const local = new Date(date.getTime() - offset * 60 * 1000);
+    return local.toISOString().split('T')[0];
+};
+
+const formatClockTime = (date: Date) => (
+    `${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')}`
+);
+
+const createSessionBlock = ({
+    id,
+    durationMinutes,
+    startDate,
+    endDate,
+    sessionMode,
+    category,
+    client,
+    project,
+    isLive = false,
+}: {
+    id: string;
+    durationMinutes: number;
+    startDate: Date;
+    endDate: Date;
+    sessionMode: string;
+    category: Category | null;
+    client: Client | null;
+    project: Project | null;
+    isLive?: boolean;
+}): TimeBlock => {
+    const isModeFocus = sessionMode.startsWith('FOCUS');
+    let categoryId: string | null = null;
+    let type: CategoryType = isModeFocus ? 'focus' : 'break';
+    let title = isModeFocus ? 'Focus Session' : 'Break';
+
+    const modeInfo = MODES[sessionMode as TimerVariant];
+    if (modeInfo) {
+        title = modeInfo.label;
+    }
+
+    if (isModeFocus && category) {
+        categoryId = category.id;
+        title = category.name;
+        type = category.type;
+    }
+
+    const block: TimeBlock = {
+        id,
+        title,
+        app: 'Timer',
+        startTime: formatClockTime(startDate),
+        endTime: formatClockTime(endDate),
+        durationMinutes,
+        type,
+        categoryId,
+        clientId: isModeFocus ? (project?.clientId ?? client?.id ?? null) : null,
+        projectId: isModeFocus ? (project?.id ?? null) : null,
+        isPlanned: false,
+        date: formatLocalDate(endDate),
+    };
+
+    if (isLive) {
+        block.isLive = true;
+    }
+
+    return block;
+};
+
 const generateUUID = () => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
         return crypto.randomUUID();
@@ -29,6 +98,7 @@ const generateUUID = () => {
 
 interface FocusTimerProps {
     onTimerComplete?: (block?: TimeBlock) => void;
+    onLiveSessionChange?: (block: TimeBlock | null) => void;
     isDevMode?: boolean;
     categories: Category[];
     clients?: Client[];
@@ -39,6 +109,7 @@ interface FocusTimerProps {
 
 export const FocusTimer: React.FC<FocusTimerProps> = ({ 
     onTimerComplete, 
+    onLiveSessionChange,
     isDevMode = false,
     categories,
     clients = [],
@@ -52,6 +123,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   const [timerState, setTimerState] = useState<TimerState>(TimerState.IDLE);
   const [mode, setMode] = useState<TimerVariant>('FOCUS_25');
   const [timeLeft, setTimeLeft] = useState(MODES.FOCUS_25.minutes * 60);
+  const [totalDuration, setTotalDuration] = useState(MODES.FOCUS_25.minutes * 60);
   const [lastSavedMessage, setLastSavedMessage] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(soundManager.isMuted);
   
@@ -95,6 +167,43 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   useEffect(() => {
     stateRef.current = { categories, user, activeCategory, activeClient, activeProject };
   }, [categories, user, activeCategory, activeClient, activeProject]);
+
+  const liveSessionChangeRef = useRef(onLiveSessionChange);
+  useEffect(() => {
+    liveSessionChangeRef.current = onLiveSessionChange;
+  }, [onLiveSessionChange]);
+
+  const sessionMetaRef = useRef<{ id: string; startedAt: number } | null>(null);
+  const savingSessionIdRef = useRef<string | null>(null);
+  const liveClearTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTimerStatusRef = useRef<TimerState>(TimerState.IDLE);
+
+  const cancelLiveClearTimeout = () => {
+    if (liveClearTimeoutRef.current !== null) {
+      clearTimeout(liveClearTimeoutRef.current);
+      liveClearTimeoutRef.current = null;
+    }
+  };
+
+  const clearLiveSession = (sessionId?: string) => {
+    if (sessionId && sessionMetaRef.current?.id !== sessionId) return;
+    cancelLiveClearTimeout();
+    sessionMetaRef.current = null;
+    liveSessionChangeRef.current?.(null);
+  };
+
+  const scheduleClearForEndedSession = () => {
+    const endingId = sessionMetaRef.current?.id;
+    if (!endingId) return;
+    cancelLiveClearTimeout();
+    liveClearTimeoutRef.current = setTimeout(() => {
+      liveClearTimeoutRef.current = null;
+      if (sessionMetaRef.current?.id === endingId) {
+        sessionMetaRef.current = null;
+        liveSessionChangeRef.current?.(null);
+      }
+    }, 300);
+  };
 
   const activeClients = clients.filter(c => !c.isDeleted);
   const activeProjects = projects.filter(p => !p.isDeleted);
@@ -278,58 +387,46 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       activeClient: currentClient,
       activeProject: currentProject
     } = stateRef.current;
+
+    cancelLiveClearTimeout();
+    const savedSessionId = sessionMetaRef.current?.id ?? generateUUID();
+    savingSessionIdRef.current = savedSessionId;
     
     const now = new Date();
     const effectiveDuration = Math.max(1, Math.round(durationMinutes));
     const startDate = new Date(now.getTime() - effectiveDuration * 60000);
     
-    // Determine props
-    const isModeFocus = completedMode.startsWith('FOCUS');
-    let categoryId: string | null = null;
-    let type: CategoryType = isModeFocus ? 'focus' : 'break';
-    let title = isModeFocus ? 'Focus Session' : 'Break';
-
-    if (MODES[completedMode as TimerVariant]) {
-        title = MODES[completedMode as TimerVariant].label;
-    }
-
-    if (isModeFocus && currentCat) {
-        categoryId = currentCat.id;
-        title = currentCat.name;
-        type = currentCat.type;
-    }
-
-    const projectId = isModeFocus ? (currentProject?.id ?? null) : null;
-    const clientId = isModeFocus ? (currentProject?.clientId ?? currentClient?.id ?? null) : null;
-
-    const newBlock: TimeBlock = {
-        id: generateUUID(),
-        title: title,
-        app: 'Timer',
-        startTime: `${startDate.getHours().toString().padStart(2,'0')}:${startDate.getMinutes().toString().padStart(2,'0')}`,
-        endTime: `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}`,
+    const newBlock = createSessionBlock({
+        id: savedSessionId,
         durationMinutes: effectiveDuration,
-        type: type,
-        categoryId: categoryId,
-        clientId: clientId,
-        projectId: projectId,
-        isPlanned: false, 
-        date: now.toISOString().split('T')[0]
-    };
+        startDate,
+        endDate: now,
+        sessionMode: completedMode,
+        category: currentCat,
+        client: currentClient,
+        project: currentProject,
+    });
 
     if (currentUser?.isGuest) {
         showFeedback(`Saved ${effectiveDuration}m (Guest)`);
         if (onTimerComplete) onTimerComplete(newBlock);
+        savingSessionIdRef.current = null;
+        clearLiveSession(savedSessionId);
         return;
     }
 
     try {
         await addTimeBlock(newBlock, false);
         showFeedback(`Saved ${effectiveDuration}m session`);
-        if (onTimerComplete) onTimerComplete();
+        if (onTimerComplete) onTimerComplete(newBlock);
     } catch (error) {
         console.error("Failed to save timer session", error);
         showFeedback("Failed to save session");
+    } finally {
+        if (savingSessionIdRef.current === savedSessionId) {
+            savingSessionIdRef.current = null;
+        }
+        clearLiveSession(savedSessionId);
     }
   };
 
@@ -340,8 +437,37 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       // Listen for updates
       const updateId = (window as any).electron.receive('timer-update', (data: any) => {
           // Update Local State from Truth
-          setTimerState(data.status); // 'IDLE' | 'RUNNING' | 'PAUSED'
+          const nextStatus = data.status as TimerState;
+          const previousStatus = lastTimerStatusRef.current;
+          const nextSecondsRemaining = typeof data.secondsRemaining === 'number' ? data.secondsRemaining : 0;
+          const nextTotalDuration = typeof data.totalDuration === 'number'
+              ? data.totalDuration
+              : nextSecondsRemaining;
+
+          if (nextStatus === TimerState.RUNNING) {
+              cancelLiveClearTimeout();
+              if (previousStatus === TimerState.IDLE || !sessionMetaRef.current) {
+                  const elapsedSeconds = Math.max(0, nextTotalDuration - nextSecondsRemaining);
+                  sessionMetaRef.current = {
+                      id: generateUUID(),
+                      startedAt: Date.now() - elapsedSeconds * 1000,
+                  };
+              }
+          } else if (nextStatus === TimerState.IDLE) {
+              if (
+                  sessionMetaRef.current &&
+                  savingSessionIdRef.current !== sessionMetaRef.current.id
+              ) {
+                  scheduleClearForEndedSession();
+              }
+          }
+
+          lastTimerStatusRef.current = nextStatus;
+          setTimerState(nextStatus); // 'IDLE' | 'RUNNING' | 'PAUSED'
           setTimeLeft(data.secondsRemaining);
+          if (typeof data.totalDuration === 'number') {
+              setTotalDuration(data.totalDuration);
+          }
           
           if (data.mode) setMode(data.mode);
           
@@ -361,17 +487,44 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
       // Listen for completion (Trigger Save)
       const completeId = (window as any).electron.receive('timer-complete', (data: any) => {
           console.log("Timer complete received:", data);
+          cancelLiveClearTimeout();
           soundManager.play('COMPLETE');
           saveSession(data.duration, data.mode);
       });
 
       return () => {
+          cancelLiveClearTimeout();
           if ((window as any).electron.removeListener) {
             (window as any).electron.removeListener(updateId);
             (window as any).electron.removeListener(completeId);
           }
       };
   }, []);
+
+  // Keep a live preview block updated for the timeline while a session is active.
+  useEffect(() => {
+      if (timerState === TimerState.IDLE) return;
+      const meta = sessionMetaRef.current;
+      if (!meta) return;
+
+      const elapsedSeconds = Math.max(0, totalDuration - timeLeft);
+      const startDate = new Date(meta.startedAt);
+      const endDate = new Date(meta.startedAt + elapsedSeconds * 1000);
+
+      const liveBlock = createSessionBlock({
+          id: meta.id,
+          durationMinutes: elapsedSeconds / 60,
+          startDate,
+          endDate,
+          sessionMode: mode,
+          category: activeCategory,
+          client: activeClient,
+          project: activeProject,
+          isLive: true,
+      });
+
+      liveSessionChangeRef.current?.(liveBlock);
+  }, [timerState, totalDuration, timeLeft, mode, activeCategory, activeClient, activeProject]);
 
   // --- ACTIONS (Send Commands) ---
 

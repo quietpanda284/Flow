@@ -667,14 +667,18 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
             })}
 
             {/* ACTUAL BLOCKS (Review Mode Only) */}
-            {viewMode === 'review' && actualBlocks.map((block) => (
+            {viewMode === 'review' && actualBlocks.map((block) => {
+                const blockHeight = getHeight(block.durationMinutes);
+                const displayHeight = block.isLive ? Math.max(blockHeight, 4) : blockHeight;
+
+                return (
                 <div
                     key={`actual-${block.id}`}
-                    title={`${block.title}${getTagLabel(block) ? ` — ${getTagLabel(block)}` : ''} (${block.startTime} - ${block.endTime})`}
-                    className={`time-block absolute left-24 right-8 rounded-md shadow-lg flex flex-col justify-center px-3 z-20 border-l-4 transition-all hover:scale-[1.01] cursor-pointer group ${CATEGORY_COLORS[block.type]} bg-opacity-20 border-opacity-100 backdrop-blur-sm select-none`}
+                    title={`${block.title}${getTagLabel(block) ? ` — ${getTagLabel(block)}` : ''} (${block.startTime} - ${block.endTime})${block.isLive ? ' • Live' : ''}`}
+                    className={`time-block absolute left-24 right-8 rounded-md shadow-lg flex flex-col justify-center px-3 z-20 border-l-4 transition-all hover:scale-[1.01] cursor-pointer group ${CATEGORY_COLORS[block.type]} bg-opacity-20 border-opacity-100 backdrop-blur-sm select-none ${block.isLive ? 'ring-1 ring-white/40 shadow-[0_0_12px_rgba(255,255,255,0.15)]' : ''}`}
                     style={{
                         top: `${getPosition(block.startTime)}px`,
-                        height: `${getHeight(block.durationMinutes)}px`,
+                        height: `${displayHeight}px`,
                         borderColor: block.type === 'focus' ? '#00FF94' : block.type === 'meeting' ? '#4D96FF' : block.type === 'break' ? '#FFB347' : '#A0A0A0'
                     }}
                 >
@@ -683,13 +687,14 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
                             {block.title}
                         </span>
                     </div>
-                    {getHeight(block.durationMinutes) > 40 && (
+                    {blockHeight > 40 && (
                          <span className="text-[10px] text-gray-300 truncate opacity-80">
                             {[block.app, getTagLabel(block)].filter(Boolean).join(' • ')}
                         </span>
                     )}
                 </div>
-            ))}
+                );
+            })}
 
             {renderCreationGhost()}
 
