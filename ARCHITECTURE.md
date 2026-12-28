@@ -16,7 +16,7 @@ The "brain" of the desktop app. It runs in Node.js, owns the countdown timer, cr
 | Authoritative timer engine | Owns the single source of truth for the timer (`IDLE` / `RUNNING` / `PAUSED`), counts down every second, tracks total focus time and per-day focus minutes, and emits `timer-update` / `timer-complete` events to the windows. Supports adding 5-minute extensions to focus sessions (extension applies to the current session and resets to the base mode duration on stop/completion). | `electron/main.js` |
 | Mini widget window | Creates a small transparent, always-on-top, frameless widget window in the top-right corner and loads the plain-HTML widget UI into it. | `electron/main.js` + `electron/widget.html` |
 | Widget positioning & resizing | Handles `widget-resize` IPC so the widget can grow downward when its menu opens and stay anchored to the right edge. | `electron/main.js` |
-| Widget hide/show logic | Handles `toggle-widget`, `HIDE_WIDGET` (optionally hide temporarily for N minutes), and forwards widget button commands (`START_FOCUS`, `START_BREAK`, `STOP_TIMER`, `SET_CATEGORY`). | `electron/main.js` |
+| Widget hide/show logic | Handles `toggle-widget`, `HIDE_WIDGET` (optionally hide temporarily for N minutes), polls the cursor against the widget bounds to emit `widget-hover` (works even over draggable regions), and forwards widget button commands (`START_FOCUS`, `START_BREAK`, `STOP_TIMER`, `SET_CATEGORY`). | `electron/main.js` |
 | IPC command handlers | Listens for `timer-command` (`START`, `STOP`, `PAUSE`, `RESUME`, `EXTEND`, `SET_CATEGORY`, `SYNC_CATEGORIES`, `SET_CLIENT`, `SYNC_CLIENTS`, `SET_PROJECT`, `SYNC_PROJECTS`), `widget-command`, `widget-resize`, `window-control` (minimize / maximize / close). | `electron/main.js` |
 | Local timer persistence | Saves the timer snapshot as JSON (`user-data.json` in Electron's `app.getPath('userData')`) on changes, every 30s while running, and on quit. Closing the app stops any active timer and writes an `IDLE` snapshot with a full duration; startup never resumes a previous session (even if an older snapshot says `RUNNING`/`PAUSED`, it is normalized to `IDLE`). Focus stats, categories, and the active client/project are still restored. | `electron/main.js` |
 | App metadata / scripts | Declares Electron as the entry (`main: electron/main.js`), npm scripts, and dependencies. The Electron dev script waits for Vite (`tcp:3000`) and the backend health check before launching; the server watcher excludes SQLite and log files so DB writes don't restart it. | `package.json` |
@@ -35,7 +35,7 @@ The secure bridge between the sandboxed renderer pages and the main process.
 **Whitelisted channels**
 
 - Renderer → Main (`send`): `timer-command`, `widget-command`, `toggle-widget`, `widget-resize`, `window-control`
-- Main → Renderer (`receive`): `timer-update`, `timer-complete`, `widget-update` (listed but not currently emitted by main)
+- Main → Renderer (`receive`): `timer-update`, `timer-complete`, `widget-update` (listed but not currently emitted by main), `widget-hover` (sent to the widget when the cursor enters/leaves its bounds)
 
 ---
 
@@ -80,7 +80,7 @@ Everything the user sees. Built with React 19, TypeScript, Tailwind CSS, and `lu
 | Account page | Change password form, delete-account flow with confirmation, and sign-out button; guests see an "Exit Guest Mode" panel instead. | `components/AccountPage.tsx` |
 | Connection warning | Toast shown when the backend cannot be reached. | `components/ConnectionWarning.tsx` |
 | Legacy horizontal timeline | Older demo timeline component; no longer imported by `App.tsx` (kept for reference). | `components/Timeline.tsx` |
-| Mini widget UI | Standalone HTML/CSS/JS page loaded in the Electron widget window. Shows the current timer ring, time, status and work hours metrics, a draggable body with a clickable menu button, a category list, and a dropdown menu that sends start/stop/timer commands over IPC. | `electron/widget.html` |
+| Mini widget UI | Standalone HTML/CSS/JS page loaded in the Electron widget window. Shows the current timer ring, time, status and work hours metrics, a draggable body with a clickable menu button, a category list, and a dropdown menu that sends start/stop/timer commands over IPC. If the cursor hovers over the widget for 1 second (tracked via the main process `widget-hover` signal so it works over the draggable body), the widget fades out leaving only the hamburger menu button; leaving the widget restores it. | `electron/widget.html` |
 
 ### Static assets, styling & build config
 

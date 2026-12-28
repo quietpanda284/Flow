@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld('electron', {
     }
   },
   receive: (channel, func) => {
-    let validChannels = ['timer-update', 'timer-complete', 'widget-update'];
+    let validChannels = ['timer-update', 'timer-complete', 'widget-update', 'widget-hover'];
     if (validChannels.includes(channel)) {
       const id = nextId++;
       const subscription = (event, ...args) => func(...args);

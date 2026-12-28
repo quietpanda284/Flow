@@ -44,6 +44,8 @@ let lastSentActiveProjectHash = '';
 
 let autoSaveHandle = null;
 let showWidgetTimeout = null;
+let widgetHoverInterval = null;
+let lastWidgetHoverState = false;
 
 // --- PERSISTENCE FUNCTIONS ---
 
@@ -134,6 +136,48 @@ function createWindow() {
   });
 }
 
+function stopWidgetHoverTracking() {
+  if (widgetHoverInterval) {
+    clearInterval(widgetHoverInterval);
+    widgetHoverInterval = null;
+  }
+  lastWidgetHoverState = false;
+}
+
+// Draggable regions (-webkit-app-region: drag) do not receive DOM mouse events,
+// so track the global cursor position in the main process instead.
+function startWidgetHoverTracking() {
+  stopWidgetHoverTracking();
+
+  const updateHoverState = () => {
+    if (!widgetWindow || widgetWindow.isDestroyed()) {
+      stopWidgetHoverTracking();
+      return;
+    }
+
+    let isHovering = false;
+    if (widgetWindow.isVisible()) {
+      const cursor = screen.getCursorScreenPoint();
+      const bounds = widgetWindow.getBounds();
+      isHovering =
+        cursor.x >= bounds.x &&
+        cursor.x < bounds.x + bounds.width &&
+        cursor.y >= bounds.y &&
+        cursor.y < bounds.y + bounds.height;
+    }
+
+    if (isHovering !== lastWidgetHoverState) {
+      lastWidgetHoverState = isHovering;
+      if (!widgetWindow.webContents.isDestroyed()) {
+        widgetWindow.webContents.send('widget-hover', isHovering);
+      }
+    }
+  };
+
+  updateHoverState();
+  widgetHoverInterval = setInterval(updateHoverState, 100);
+}
+
 function createWidgetWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   const widgetWidth = 320;
@@ -167,7 +211,13 @@ function createWidgetWindow() {
 
   widgetWindow.once('ready-to-show', () => {
     widgetWindow.showInactive();
+    startWidgetHoverTracking();
     broadcastTimerUpdate(true); // Force full update
+  });
+
+  widgetWindow.on('closed', () => {
+    stopWidgetHoverTracking();
+    widgetWindow = null;
   });
 }
 
@@ -758,6 +808,7 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   if (autoSaveHandle) clearInterval(autoSaveHandle);
   if (showWidgetTimeout) clearTimeout(showWidgetTimeout);
+  stopWidgetHoverTracking();
 });
 
 app.on('window-all-closed', () => {

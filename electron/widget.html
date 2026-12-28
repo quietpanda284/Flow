@@ -545,6 +545,7 @@
 
         function toggleMenu(open) {
             isMenuOpen = open;
+            clearHoverHideTimer();
             if (isMenuOpen) {
                 // If opening, force a render of the list to ensure it's fresh
                 renderCategoryList();
@@ -565,6 +566,11 @@
                 window.electron.send('widget-resize', { height: 50, align: 'top' });
                 
                 document.querySelectorAll('.menu-item.active').forEach(el => el.classList.remove('active'));
+
+                // Resume the hover timing if the cursor is still over the widget
+                if (isWidgetHovered && !isMenuButtonHovered) {
+                    scheduleWidgetHide();
+                }
             }
         }
 
@@ -581,33 +587,64 @@
             }
         }, 1000);
 
-        // --- NEW HOVER LOGIC START ---
-        
-        // 1. Enter Widget -> Hide (unless menu is open)
-        container.addEventListener('mouseenter', () => {
-            if (!document.body.classList.contains('menu-active')) {
-                container.classList.add('hide-mode');
+        // --- HOVER LOGIC START ---
+        const HOVER_HIDE_DELAY_MS = 1000;
+        let hoverHideTimeout = null;
+        let isWidgetHovered = false;
+        let isMenuButtonHovered = false;
+
+        function clearHoverHideTimer() {
+            if (hoverHideTimeout !== null) {
+                clearTimeout(hoverHideTimeout);
+                hoverHideTimeout = null;
+            }
+        }
+
+        function scheduleWidgetHide() {
+            clearHoverHideTimer();
+            if (document.body.classList.contains('menu-active')) return;
+            hoverHideTimeout = setTimeout(() => {
+                hoverHideTimeout = null;
+                if (!document.body.classList.contains('menu-active')) {
+                    container.classList.add('hide-mode');
+                }
+            }, HOVER_HIDE_DELAY_MS);
+        }
+
+        // 1. Hover over widget (sent from main process because drag regions swallow DOM mouse events)
+        window.electron.receive('widget-hover', (hovered) => {
+            isWidgetHovered = !!hovered;
+            if (isWidgetHovered) {
+                if (!document.body.classList.contains('menu-active')) {
+                    if (isMenuButtonHovered) {
+                        clearHoverHideTimer();
+                        container.classList.remove('hide-mode');
+                    } else {
+                        scheduleWidgetHide();
+                    }
+                }
+            } else {
+                clearHoverHideTimer();
+                container.classList.remove('hide-mode');
             }
         });
 
-        // 2. Leave Widget -> Show
-        container.addEventListener('mouseleave', () => {
-            container.classList.remove('hide-mode');
-        });
-
-        // 3. Hover Menu Button -> FORCE Show (cancels the hide)
+        // 2. Hover Menu Button -> cancel hide and force show
         menuBtn.addEventListener('mouseenter', () => {
+            isMenuButtonHovered = true;
+            clearHoverHideTimer();
             container.classList.remove('hide-mode');
         });
 
-        // 4. Leave Menu Button -> Hide again (if we are still inside the container)
+        // 3. Leave Menu Button -> restart the 1s hover timer if still inside widget and menu is closed
         menuBtn.addEventListener('mouseleave', () => {
-            if (!document.body.classList.contains('menu-active')) {
-                container.classList.add('hide-mode');
+            isMenuButtonHovered = false;
+            if (isWidgetHovered && !document.body.classList.contains('menu-active')) {
+                scheduleWidgetHide();
             }
         });
-        
-        // --- NEW HOVER LOGIC END ---
+
+        // --- HOVER LOGIC END ---
 
     </script>
 </body>
