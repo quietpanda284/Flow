@@ -345,7 +345,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   };
 
   const handleExtendTimer = () => {
-      if (!isFocus) return;
+      if (!isFocus || timerState !== TimerState.RUNNING) return;
       sendCommand('EXTEND', {
           minutes: 5,
           mode,
@@ -686,7 +686,7 @@ const handleEditCategory = async () => {
         <p className="text-gray-400 text-base font-medium text-center">{timerState === TimerState.PAUSED ? 'Timer Paused' : timerState === TimerState.RUNNING ? (isFocus ? 'Stay focused.' : 'Take a breath.') : 'Ready to start?'}</p>
       </div>
 
-      {isFocus && (
+      {isFocus && timerState === TimerState.RUNNING && (
         <div className="flex justify-center w-full z-40 relative mb-4">
            <button
               onClick={handleExtendTimer}
