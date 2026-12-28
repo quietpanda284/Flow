@@ -16,11 +16,16 @@ class SoundManager {
     }
 
     private getPath(type: SoundType): string {
+        const base = import.meta.env.BASE_URL.endsWith('/')
+            ? import.meta.env.BASE_URL
+            : `${import.meta.env.BASE_URL}/`;
+        let file: string;
         switch (type) {
-            case 'START': return '/sounds/keyboard_click.wav';
-            case 'COMPLETE': return '/sounds/chime.wav';
-            case 'BREAK_FINISHED': return '/sounds/bubble.wav';
+            case 'START': file = 'keyboard_click.wav'; break;
+            case 'COMPLETE': file = 'chime.wav'; break;
+            case 'BREAK_FINISHED': file = 'bubble.wav'; break;
         }
+        return `${base}sounds/${file}`;
     }
 
     public preload() {

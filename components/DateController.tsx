@@ -74,8 +74,10 @@ export const DateController: React.FC<DateControllerProps> = ({
         }
     };
 
-    // Input string YYYY-MM-DD
-    const inputDateStr = currentDate.toISOString().split('T')[0];
+    // Input string YYYY-MM-DD (local date, not UTC)
+    const offset = currentDate.getTimezoneOffset();
+    const localDate = new Date(currentDate.getTime() - offset * 60 * 1000);
+    const inputDateStr = localDate.toISOString().split('T')[0];
 
     return (
         <div className="flex flex-col md:flex-row justify-between items-center gap-4 bg-card border border-border rounded-xl p-3 mb-6 shadow-lg animate-in fade-in slide-in-from-top-2">

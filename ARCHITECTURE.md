@@ -86,7 +86,7 @@ Everything the user sees. Built with React 19, TypeScript, Tailwind CSS, and `lu
 
 | Component / Feature | What it does (plain English) | File path |
 |---|---|---|
-| Notification sounds | WAV files played by `SoundManager` (`bubble.wav`, `chime.wav`, `keyboard_click.wav`; an unused `keyboard_click.mp3` also exists). Served from `/sounds/...` and copied to `dist/sounds` on build. | `public/sounds/` |
+| Notification sounds | WAV files played by `SoundManager` (`bubble.wav`, `chime.wav`, `keyboard_click.wav`; an unused `keyboard_click.mp3` also exists). URLs are resolved relative to `import.meta.env.BASE_URL` (`sounds/...`) so they work both on the Vite dev server and under Electron's `file://` production loading; copied to `dist/sounds` on build. | `public/sounds/` |
 | App icon | Window icon used by Electron. | `public/icon.png` |
 | Favicon | Browser favicon referenced by `index.html`. | `favicon.svg` |
 | Bundled fonts | Bebas Neue Pro `.otf` files (the UI currently loads Inter/Bebas Neue from Google Fonts instead). | `public/font/` |

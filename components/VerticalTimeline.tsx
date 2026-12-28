@@ -447,8 +447,10 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
     }
 
     if (editingBlockId && onUpdateBlock) {
-        // Update existing
-        const updatedBlock: TimeBlock = {
+        // Update existing, preserving fields the edit form doesn't manage
+        // (date, clientId, projectId, description, etc.).
+        const originalBlock = plannedBlocks.find(b => b.id === editingBlockId);
+        const baseBlock: TimeBlock = originalBlock ?? {
             id: editingBlockId,
             title: blockTitle,
             app: 'Scheduled',
@@ -456,7 +458,17 @@ export const VerticalTimeline: React.FC<VerticalTimelineProps> = ({
             endTime: draftBlock.end,
             durationMinutes: draftBlock.duration,
             type: blockType,
-            categoryId: finalCategoryId, 
+            categoryId: finalCategoryId,
+        };
+        const updatedBlock: TimeBlock = {
+            ...baseBlock,
+            title: blockTitle,
+            app: 'Scheduled',
+            startTime: draftBlock.start,
+            endTime: draftBlock.end,
+            durationMinutes: draftBlock.duration,
+            type: blockType,
+            categoryId: finalCategoryId,
         };
         onUpdateBlock(updatedBlock);
     } else {
