@@ -46,6 +46,7 @@ let autoSaveHandle = null;
 let showWidgetTimeout = null;
 let widgetHoverInterval = null;
 let lastWidgetHoverState = false;
+let isWidgetDragging = false;
 
 // --- PERSISTENCE FUNCTIONS ---
 
@@ -142,6 +143,19 @@ function stopWidgetHoverTracking() {
     widgetHoverInterval = null;
   }
   lastWidgetHoverState = false;
+  isWidgetDragging = false;
+}
+
+function setWidgetHoverState(isHovering) {
+  if (isHovering === lastWidgetHoverState) return;
+  lastWidgetHoverState = isHovering;
+  if (
+    widgetWindow &&
+    !widgetWindow.isDestroyed() &&
+    !widgetWindow.webContents.isDestroyed()
+  ) {
+    widgetWindow.webContents.send('widget-hover', isHovering);
+  }
 }
 
 // Draggable regions (-webkit-app-region: drag) do not receive DOM mouse events,
@@ -155,8 +169,10 @@ function startWidgetHoverTracking() {
       return;
     }
 
+    // While the window is being dragged, treat the cursor as not hovering so
+    // the widget never hides mid-drag even though the cursor stays in bounds.
     let isHovering = false;
-    if (widgetWindow.isVisible()) {
+    if (widgetWindow.isVisible() && !isWidgetDragging) {
       const cursor = screen.getCursorScreenPoint();
       const bounds = widgetWindow.getBounds();
       isHovering =
@@ -166,12 +182,7 @@ function startWidgetHoverTracking() {
         cursor.y < bounds.y + bounds.height;
     }
 
-    if (isHovering !== lastWidgetHoverState) {
-      lastWidgetHoverState = isHovering;
-      if (!widgetWindow.webContents.isDestroyed()) {
-        widgetWindow.webContents.send('widget-hover', isHovering);
-      }
-    }
+    setWidgetHoverState(isHovering);
   };
 
   updateHoverState();
@@ -213,6 +224,17 @@ function createWidgetWindow() {
     widgetWindow.showInactive();
     startWidgetHoverTracking();
     broadcastTimerUpdate(true); // Force full update
+  });
+
+  // Manual window moves (via -webkit-app-region: drag) start with `will-move`
+  // and finish with `moved`. Suppress hover-hide for the duration.
+  widgetWindow.on('will-move', () => {
+    isWidgetDragging = true;
+    setWidgetHoverState(false);
+  });
+
+  widgetWindow.on('moved', () => {
+    isWidgetDragging = false;
   });
 
   widgetWindow.on('closed', () => {
